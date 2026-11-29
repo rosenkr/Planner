@@ -1,5 +1,5 @@
 import { definePlugin } from 'nitro'
-import { deleteExpiredMeetings } from '../../src/db/expiration.server'
+import { deleteExpiredMeetings } from './db/expiration.server'
 
 export default definePlugin(app => {
   if (import.meta.prerender) return

@@ -12,7 +12,7 @@ const config = defineConfig({
   plugins: [
     devtools(),
     nitro({
-      serverDir: './server',
+      plugins: ['./src/expire-meetings.ts'],
       rollupConfig: { external: [/^@sentry\//] },
     }),
     tailwindcss(),

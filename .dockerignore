@@ -1,0 +1,8 @@
+.env
+.env.*
+.git
+.idea
+.output
+.tanstack
+node_modules
+future-tickets

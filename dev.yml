@@ -8,7 +8,9 @@ services:
       POSTGRES_USER: planner
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     ports:
-      - "127.0.0.1:5433:5432"
+      - "127.0.0.1:${DEV_DB_PORT:-5433}:5432"
+      # Web and Flyway share this network namespace.
+      - "127.0.0.1:${DEV_WEB_PORT:-3000}:3000"
     volumes:
       - planner_data:/var/lib/postgresql/data
     healthcheck:
@@ -33,6 +35,33 @@ services:
       - ./src/db/migrations:/flyway/sql:ro
       - ./src/recovery:/flyway/recovery:ro
     command: migrate
+
+  web:
+    network_mode: service:db
+    build:
+      context: .
+      target: development
+    depends_on:
+      flyway:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: postgresql://planner@127.0.0.1:5432/planner
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    develop:
+      watch:
+        - action: sync
+          path: ./src
+          target: /app/src
+        - action: rebuild
+          path: ./package-lock.json
+        - action: rebuild
+          path: ./package.json
+        - action: rebuild
+          path: ./vite.config.ts
+        - action: rebuild
+          path: ./tsconfig.json
+        - action: rebuild
+          path: ./tsr.config.json
 
 volumes:
   planner_data:
