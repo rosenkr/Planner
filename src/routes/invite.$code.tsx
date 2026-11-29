@@ -3,7 +3,10 @@ import { InvitePage } from './meeting/-feature/InvitePage'
 import { openInvite } from './meeting/-feature/operations'
 
 export const Route = createFileRoute('/invite/$code')({
-  loader: ({ params }) => openInvite({ data: params.code }),
+  loader: {
+    staleReloadMode: 'blocking',
+    handler: ({ params }) => openInvite({ data: params.code }),
+  },
   headers: () => ({ 'Cache-Control': 'private, no-store' }),
   component: InviteRoute,
 })

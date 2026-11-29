@@ -20,6 +20,14 @@ export type Entry =
   | { state: 'member'; meeting: MeetingInfo; draft: Schedule; submitted: boolean; revision: number; recoveryCode?: string }
   | { state: 'closed'; meeting: MeetingInfo; result: MeetingResult }
 
+export function latestInviteEntry(current: Entry, incoming: Entry): Entry {
+  // A delayed response must never restore an editor or results after access ends.
+  if (current.state === 'expired' || (current.state === 'missing' && incoming.state !== 'expired')) return current
+  if (current.state === 'closed' && 'meeting' in incoming) return current
+  if (current.state === 'full' && incoming.state === 'join') return current
+  return incoming
+}
+
 export const invitePattern = /^[A-Za-z0-9_-]{8}$/
 
 export function formatInviteUrl(code: string, origin: string) {

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { database } from '../../../db/client.server.ts'
 import { deleteExpiredMeetings } from '../../../db/expiration.server.ts'
 import { toPublicEntry } from './entry.server.ts'
-import { incompleteDateError, meetingDateError, meetingFieldErrors, type MeetingInput } from './meeting.ts'
+import { incompleteDateError, latestInviteEntry, meetingDateError, meetingFieldErrors, type Entry, type MeetingInput } from './meeting.ts'
 import { createMeeting, createMeetingRegistration, getEntry, joinMeeting, recoverParticipant, replaceRecoveryCode, MeetingValidationError, writeSchedule } from './store.server.ts'
 import { deadlineLimits, deadlineInstant, responseWindow } from './deadline.ts'
 import { recommend } from './recommendations.ts'
@@ -50,6 +50,20 @@ const input: MeetingInput = {
   timeZone: 'Europe/Stockholm', minMinutes: 15, maxMinutes: 60, capacity: 2,
 }
 const now = Date.parse('2026-03-01T12:00Z')
+
+test('late invite responses cannot restore registration, editing or expired results', () => {
+  const meeting = { ...input, code: 'TestLink', deadline: now, expires: now + 86400000 }
+  const join: Entry = { state: 'join', meeting }
+  const full: Entry = { state: 'full', meeting }
+  const member: Entry = { state: 'member', meeting, draft: {}, submitted: false, revision: 0 }
+  const closed: Entry = { state: 'closed', meeting, result: { responses: 0, main: null, alternatives: [] } }
+  const expired: Entry = { state: 'expired' }
+  assert.equal(latestInviteEntry(full, join), full)
+  assert.equal(latestInviteEntry(full, member), member)
+  assert.equal(latestInviteEntry(closed, member), closed)
+  assert.equal(latestInviteEntry(member, closed), closed)
+  assert.equal(latestInviteEntry(expired, closed), expired)
+})
 
 dbTest('deadline and inclusive expiry use local midnight on both sides of a daylight-saving change', async () => {
   const code = await createMeeting(input, 'creator', now)
