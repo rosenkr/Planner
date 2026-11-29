@@ -1,15 +1,12 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { Temporal } from '@js-temporal/polyfill'
 import type { TransactionSql } from 'postgres'
 import { database } from '../../../db/client.server.ts'
+import { issueRecoveryCode, recoverSession, sessionKey } from '../../../recovery/credentials.server.ts'
 import { meetingDateError, meetingFieldErrors, type Entry, type MeetingFieldErrors, type MeetingInfo, type MeetingInput } from './meeting.ts'
 import { deadlineLimits, deadlineInstant } from './deadline.ts'
 import type { Schedule } from './recommendations.ts'
 import { DAY, STEP, mergeIntervals } from '../../availability/-editor/intervals.ts'
-
-function sessionKey(token: string) {
-  return createHash('sha256').update(token).digest('hex')
-}
 
 async function addParticipant(sql: TransactionSql, meetingId: string, token: string, name: string) {
   const [participant] = await sql<{ id: string }[]>`
@@ -19,6 +16,7 @@ async function addParticipant(sql: TransactionSql, meetingId: string, token: str
   await sql`
     INSERT INTO participant_sessions (meeting_id, participant_id, token_hash)
     VALUES (${meetingId}, ${participant.id}, ${sessionKey(token)})`
+  return issueRecoveryCode(sql, meetingId, participant.id)
 }
 
 export class MeetingValidationError extends Error {
@@ -30,7 +28,7 @@ export class MeetingValidationError extends Error {
   }
 }
 
-export async function createMeeting(input: MeetingInput, token: string, now = Date.now()) {
+export async function createMeetingRegistration(input: MeetingInput, token: string, now = Date.now()) {
   const errors = meetingFieldErrors(input, now)
   if (Object.keys(errors).length) throw new MeetingValidationError(errors)
   const deadline = deadlineInstant(input.responseDeadline ?? deadlineLimits(input.firstDate)!.defaultValue, input.timeZone)!
@@ -47,10 +45,15 @@ export async function createMeeting(input: MeetingInput, token: string, now = Da
         ON CONFLICT (invite_code) DO NOTHING
         RETURNING id`
       if (!meeting) continue
-      if (input.creatorParticipantName !== undefined) await addParticipant(sql, meeting.id, token, input.creatorParticipantName)
-      return code
+      const recoveryCode = input.creatorParticipantName === undefined ? undefined
+        : await addParticipant(sql, meeting.id, token, input.creatorParticipantName)
+      return { code, recoveryCode }
     }
   })
+}
+
+export async function createMeeting(input: MeetingInput, token: string, now = Date.now()) {
+  return (await createMeetingRegistration(input, token, now)).code
 }
 
 async function readSubmitted(sql: TransactionSql, meetingId: string): Promise<Schedule[]> {
@@ -121,13 +124,37 @@ export function getEntry(code: string, token: string | undefined, now?: number) 
   return withMeeting(code, token, now)
 }
 
-export function joinMeeting(code: string, token: string, name: string, now?: number) {
-  return withMeeting(code, token, now, async (sql, id, entry) => {
+export async function joinMeeting(code: string, token: string, name: string, now?: number) {
+  let recoveryCode: string | undefined
+  const result = await withMeeting(code, token, now, async (sql, id, entry) => {
     if (entry.state !== 'join') return false
     if (typeof name !== 'string' || !name.trim()) throw new Error('Enter your name.')
-    await addParticipant(sql, id, token, name)
+    recoveryCode = await addParticipant(sql, id, token, name)
     return true
   })
+  return result.state === 'member' ? { ...result, recoveryCode } : result
+}
+
+export async function recoverParticipant(code: string, token: string, credential: string, now?: number) {
+  let error: string | undefined
+  const entry = await withMeeting(code, token, now, async (sql, id, current) => {
+    if (current.state !== 'join' && current.state !== 'full') return false
+    error = await recoverSession(sql, id, token, credential, now ?? Date.now())
+    return !error
+  })
+  return { entry, error }
+}
+
+export async function replaceRecoveryCode(code: string, token: string, now?: number) {
+  let recoveryCode: string | undefined
+  await withMeeting(code, token, now, async (sql, id, entry) => {
+    if (entry.state !== 'member') return false
+    const [session] = await sql<{ participant_id: string }[]>`
+      SELECT participant_id FROM participant_sessions WHERE meeting_id = ${id} AND token_hash = ${sessionKey(token)}`
+    recoveryCode = await issueRecoveryCode(sql, id, session.participant_id)
+    return false
+  })
+  return recoveryCode
 }
 
 function normalizedDraft(schedule: Schedule, meeting: MeetingInfo) {

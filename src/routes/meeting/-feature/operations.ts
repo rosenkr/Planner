@@ -1,7 +1,7 @@
 import { createServerFn } from '@tanstack/react-start'
 import { toPublicEntry } from './entry.server'
 import { type MeetingInput, invitePattern } from './meeting'
-import { createMeeting, getEntry, joinMeeting, MeetingValidationError, writeSchedule } from './store.server'
+import { createMeetingRegistration, getEntry, joinMeeting, recoverParticipant, replaceRecoveryCode, MeetingValidationError, writeSchedule } from './store.server'
 import type { Schedule } from './recommendations'
 import { getBrowserToken } from './session.server'
 
@@ -13,7 +13,7 @@ function validateCode(code: string) {
 export const generateLink = createServerFn({ method: 'POST' })
   .validator((data: MeetingInput) => data)
   .handler(async ({ data }) => {
-    try { return { code: await createMeeting(data, getBrowserToken()) } }
+    try { return await createMeetingRegistration(data, getBrowserToken()) }
     catch (cause) {
       if (cause instanceof MeetingValidationError) return { errors: cause.fields }
       console.error('Could not create meeting', cause instanceof Error ? cause.name : 'Database error')
@@ -35,3 +35,14 @@ export const registerParticipant = createServerFn({ method: 'POST' })
 export const saveAvailability = createServerFn({ method: 'POST' })
   .validator((data: { code: string; schedule: Schedule; revision: number; submit: boolean }) => ({ ...data, code: validateCode(data.code) }))
   .handler(({ data }) => writeSchedule(data.code, getBrowserToken(), data.schedule, data.revision, data.submit).then(toPublicEntry))
+
+export const recoverAccess = createServerFn({ method: 'POST' })
+  .validator((data: { code: string; credential: string }) => ({ ...data, code: validateCode(data.code) }))
+  .handler(async ({ data }) => {
+    const { entry, error } = await recoverParticipant(data.code, getBrowserToken(), data.credential)
+    return { entry: toPublicEntry(entry), error }
+  })
+
+export const renewRecoveryCode = createServerFn({ method: 'POST' })
+  .validator(validateCode)
+  .handler(({ data }) => replaceRecoveryCode(data, getBrowserToken()))

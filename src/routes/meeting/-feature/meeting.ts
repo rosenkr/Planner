@@ -17,7 +17,7 @@ export type MeetingInfo = Omit<MeetingInput, 'creatorParticipantName' | 'respons
 export type Entry =
   | { state: 'missing' | 'expired' }
   | { state: 'join' | 'full'; meeting: MeetingInfo }
-  | { state: 'member'; meeting: MeetingInfo; draft: Schedule; submitted: boolean; revision: number }
+  | { state: 'member'; meeting: MeetingInfo; draft: Schedule; submitted: boolean; revision: number; recoveryCode?: string }
   | { state: 'closed'; meeting: MeetingInfo; result: MeetingResult }
 
 export const invitePattern = /^[A-Za-z0-9_-]{8}$/

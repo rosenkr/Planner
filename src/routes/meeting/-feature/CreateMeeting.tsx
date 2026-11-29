@@ -1,3 +1,4 @@
+import { RecoveryCode } from '../../../recovery/RecoveryCode'
 import { useEffect, useId, useRef, useState, type ChangeEvent, type InputHTMLAttributes } from 'react'
 import { incompleteDateError, meetingDateError, meetingFieldErrors, type MeetingFieldErrors, type MeetingInput } from './meeting'
 import { deadlineInstant, deadlineLimits, responseWindow } from './deadline'
@@ -110,6 +111,7 @@ export function CreateMeeting() {
   const [customDeadlineTime, setDeadlineTime] = useState<string>()
   const [now, setNow] = useState(Date.now)
   const [code, setCode] = useState('')
+  const [recoveryCode, setRecoveryCode] = useState<string>()
   const [error, setError] = useState('')
   const [serverErrors, setServerErrors] = useState<MeetingFieldErrors>({})
   const [busy, setBusy] = useState(false)
@@ -153,8 +155,8 @@ export function CreateMeeting() {
         setError('')
         try {
           const result = await generateLink({ data: input })
-          if (result.errors) setServerErrors(result.errors)
-          else setCode(result.code)
+          if ('errors' in result) setServerErrors(result.errors)
+          else { setCode(result.code); setRecoveryCode(result.recoveryCode) }
         }
         catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not generate the link. Try again.') }
         finally { sending.current = false; setBusy(false) }
@@ -205,6 +207,7 @@ export function CreateMeeting() {
         {code && <p role="status">{includeCreator ? 'You’re registered. Share this link so others can join.' : 'Share this link so participants can join.'}</p>}
         {error && <p className="meeting-error" role="alert">{error}</p>}
       </form>
+      {code && recoveryCode && <RecoveryCode key={code} meetingCode={code} initialCode={recoveryCode} />}
     </section>
   )
 }

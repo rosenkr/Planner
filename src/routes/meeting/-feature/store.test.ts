@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs'
 import { database } from '../../../db/client.server.ts'
 import { toPublicEntry } from './entry.server.ts'
 import { incompleteDateError, meetingDateError, meetingFieldErrors, type MeetingInput } from './meeting.ts'
-import { createMeeting, getEntry, joinMeeting, MeetingValidationError, writeSchedule } from './store.server.ts'
+import { createMeeting, createMeetingRegistration, getEntry, joinMeeting, recoverParticipant, replaceRecoveryCode, MeetingValidationError, writeSchedule } from './store.server.ts'
 import { deadlineLimits, deadlineInstant, responseWindow } from './deadline.ts'
 import { recommend } from './recommendations.ts'
 
@@ -190,4 +190,51 @@ test('ranking prefers earlier maximum-duration ties and distinct shorter slots t
   assert.equal(onlyShort.main, null)
   assert.equal(onlyShort.alternatives.length, 1)
   assert.deepEqual(recommend([windows, later], 15, 60), { responses: 2, main: null, alternatives: [] })
+})
+
+
+dbTest('recovery attaches a second device to the same participant, including at capacity', async () => {
+  const { code, recoveryCode } = await createMeetingRegistration({ ...input, creatorParticipantName: 'Alex' }, 'owner', now)
+  assert.ok(recoveryCode)
+  const guest = await joinMeeting(code, 'guest', 'Alex', now)
+  assert.ok(guest.state === 'member' && guest.recoveryCode)
+  await writeSchedule(code, 'guest', windows, 0, true, now)
+
+  const other = await createMeeting(input, 'creator', now)
+  const rejected = await recoverParticipant(other, 'visitor', guest.recoveryCode, now)
+  assert.ok(rejected.error)
+  assert.equal(rejected.entry.state, 'join')
+  assert.equal((await getEntry(other, 'visitor', now)).state, 'join')
+
+  const recovered = await recoverParticipant(code, 'phone', guest.recoveryCode.toUpperCase(), now)
+  assert.equal(recovered.error, undefined)
+  const original = await getEntry(code, 'guest', now)
+  assert.ok(original.state === 'member' && original.submitted)
+  assert.equal(original.recoveryCode, undefined)
+  assert.deepEqual(recovered.entry, original)
+  assert.deepEqual(await getEntry(code, 'phone', now), original)
+  await writeSchedule(code, 'phone', later, 1, false, now)
+  const changed = await getEntry(code, 'guest', now)
+  assert.ok(changed.state === 'member')
+  assert.deepEqual(changed.draft, later)
+  assert.equal((await getEntry(code, 'stranger', now)).state, 'full')
+  assert.equal(await replaceRecoveryCode(code, 'stranger', now), undefined)
+
+  // Existing sessions, including registrations predating this migration, can issue a fresh code.
+  const fresh = await replaceRecoveryCode(code, 'owner', now)
+  assert.ok(fresh)
+  assert.ok((await recoverParticipant(code, 'third', recoveryCode, now)).error)
+  assert.equal((await recoverParticipant(code, 'third', fresh, now)).entry.state, 'member')
+  assert.equal((await getEntry(code, 'owner', now)).state, 'member')
+})
+
+dbTest('recovery throttling survives new browser tokens and expires after ten minutes', async () => {
+  const { code, recoveryCode } = await createMeetingRegistration({ ...input, creatorParticipantName: 'A' }, 'owner', now)
+  assert.ok(recoveryCode)
+  await Promise.all(Array.from({ length: 30 }, (_, i) => recoverParticipant(code, String(i), '', now)))
+  const limited = await recoverParticipant(code, 'fresh', recoveryCode, now)
+  assert.match(limited.error ?? '', /Too many/)
+  assert.equal(limited.entry.state, 'join')
+  assert.equal((await getEntry(code, 'owner', now)).state, 'member')
+  assert.equal((await recoverParticipant(code, 'fresh', recoveryCode, now + 600_000)).entry.state, 'member')
 })

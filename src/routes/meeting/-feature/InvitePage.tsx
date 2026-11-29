@@ -1,3 +1,4 @@
+import { RecoveryForm } from '../../../recovery/RecoveryForm'
 import { useEffect, useRef, useState } from 'react'
 import { openInvite, registerParticipant } from './operations'
 import type { Entry } from './meeting'
@@ -67,6 +68,7 @@ export function InvitePage({ code, initial }: { code: string; initial: Entry }) 
           <button className="meeting-action" disabled={!name.trim() || busy}>{busy ? 'Joining…' : 'Join meeting'}</button>
         </form>
       )}
+      <RecoveryForm code={code} onEntry={setResult} />
     </section>
   )
 }

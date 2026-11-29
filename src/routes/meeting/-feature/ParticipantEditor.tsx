@@ -1,3 +1,4 @@
+import { RecoveryCode } from '../../../recovery/RecoveryCode'
 import { useRef, useState } from 'react'
 import { AvailabilityEditor } from '../../availability/-editor/AvailabilityEditor'
 import type { Entry } from './meeting'
@@ -46,6 +47,7 @@ export function ParticipantEditor({ entry, deadlineLabel, onEntry }: {
   }
 
   return <>
+    <RecoveryCode meetingCode={meeting.code} initialCode={entry.recoveryCode} />
     <AvailabilityEditor meetingName={meeting.name} firstDate={meeting.firstDate} lastDate={meeting.lastDate} timeZone={meeting.timeZone}
       initialSchedule={entry.draft} disabled={submitting} onDraftChange={schedule => save(schedule, false)} />
     <section className="meeting-response">

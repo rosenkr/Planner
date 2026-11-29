@@ -27,10 +27,11 @@ services:
       FLYWAY_URL: jdbc:postgresql://127.0.0.1:5432/planner
       FLYWAY_USER: planner
       FLYWAY_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
-      FLYWAY_LOCATIONS: filesystem:/flyway/sql
+      FLYWAY_LOCATIONS: filesystem:/flyway/sql,filesystem:/flyway/recovery
       FLYWAY_VALIDATE_MIGRATION_NAMING: "true"
     volumes:
       - ./src/db/migrations:/flyway/sql:ro
+      - ./src/recovery:/flyway/recovery:ro
     command: migrate
 
 volumes:
