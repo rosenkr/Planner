@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import test, { before, after } from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { database } from '../../../db/client.server.ts'
+import { deleteExpiredMeetings } from '../../../db/expiration.server.ts'
 import { toPublicEntry } from './entry.server.ts'
 import { incompleteDateError, meetingDateError, meetingFieldErrors, type MeetingInput } from './meeting.ts'
 import { createMeeting, createMeetingRegistration, getEntry, joinMeeting, recoverParticipant, replaceRecoveryCode, MeetingValidationError, writeSchedule } from './store.server.ts'
@@ -14,16 +16,28 @@ const testUrl = process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL
 const dbTest = testUrl ? test : test.skip
 const testMeetingName = 'Planner test ' + randomUUID()
 const originalUrl = process.env.DATABASE_URL
+const schema = 'planner_test_' + randomUUID().replaceAll('-', '')
 
-before(() => {
-  if (testUrl) process.env.DATABASE_URL = testUrl
+before(async () => {
+  if (!testUrl) return
+  // Exercise the same unscoped cleanup as the scheduler in an isolated schema.
+  const url = new URL(testUrl)
+  url.searchParams.set('search_path', schema)
+  process.env.DATABASE_URL = url.href
+  const sql = database()
+  await sql`CREATE SCHEMA ${sql(schema)}`
+  for (const migration of [
+    '../../../db/migrations/V1__initial_schema.sql',
+    '../../../recovery/V2__participant_recovery.sql',
+    '../../../db/migrations/V3__meeting_expiration.sql',
+  ]) await sql.file(fileURLToPath(new URL(migration, import.meta.url)))
 })
 
 after(async () => {
   if (!testUrl) return
   const sql = database()
   try {
-    await sql`DELETE FROM meetings WHERE name = ${testMeetingName}`
+    await sql`DROP SCHEMA IF EXISTS ${sql(schema)} CASCADE`
   } finally {
     await sql.end()
     if (originalUrl) process.env.DATABASE_URL = originalUrl
@@ -237,4 +251,46 @@ dbTest('recovery throttling survives new browser tokens and expires after ten mi
   assert.equal(limited.entry.state, 'join')
   assert.equal((await getEntry(code, 'owner', now)).state, 'member')
   assert.equal((await recoverParticipant(code, 'fresh', recoveryCode, now + 600_000)).entry.state, 'member')
+})
+
+dbTest('expired invites deny every operation before and after unattended cleanup', async () => {
+  const past = { ...input, firstDate: '2000-03-26', lastDate: '2000-03-26', creatorParticipantName: 'Alex' }
+  const createdAt = Date.parse('2000-03-01T12:00Z')
+  const { code, recoveryCode } = await createMeetingRegistration(past, 'owner', createdAt)
+  assert.ok(recoveryCode)
+  await writeSchedule(code, 'owner', { [past.firstDate]: [{ start: 540, end: 600 }] }, 0, true, createdAt)
+  await recoverParticipant(code, 'visitor', 'invalid', createdAt)
+  const sql = database()
+  const [ids] = await sql`SELECT m.id, p.id AS member FROM meetings m
+    JOIN participants p ON p.meeting_id = m.id WHERE invite_code = ${code}`
+  const expires = Date.parse('2000-03-26T22:00Z')
+  const closed = toPublicEntry(await getEntry(code, undefined, expires - 1))
+  assert.ok(closed.state === 'closed' && closed.result.responses === 1)
+  assert.deepEqual(toPublicEntry(await joinMeeting(code, 'visitor', 'Visitor', expires - 1)), closed)
+  assert.deepEqual(toPublicEntry(await writeSchedule(code, 'owner', {}, 1, true, expires - 1)), closed)
+
+  async function assertExpired() {
+    assert.deepEqual(await getEntry(code, 'owner', expires), { state: 'expired' })
+    assert.deepEqual(await joinMeeting(code, 'visitor', 'Visitor', expires), { state: 'expired' })
+    assert.deepEqual(await writeSchedule(code, 'owner', {}, 1, true, expires), { state: 'expired' })
+    assert.deepEqual((await recoverParticipant(code, 'visitor', recoveryCode!, expires)).entry, { state: 'expired' })
+    assert.equal(await replaceRecoveryCode(code, 'owner', expires), undefined)
+  }
+  await assertExpired()
+  const future = await createMeeting({ ...input, firstDate: '2099-03-29', lastDate: '2099-03-29' }, 'owner', now)
+  assert.ok(await deleteExpiredMeetings() >= 1)
+  await assertExpired()
+  assert.equal((await getEntry(future, undefined, now)).state, 'join')
+  assert.equal(await deleteExpiredMeetings(), 0)
+  assert.deepEqual(await getEntry(code + 'x', undefined), { state: 'missing' })
+  assert.equal((await sql`SELECT FROM meetings WHERE id = ${ids.id}`).length, 0)
+  assert.equal((await sql`SELECT FROM participants WHERE meeting_id = ${ids.id}`).length, 0)
+  assert.equal((await sql`SELECT FROM participant_sessions WHERE meeting_id = ${ids.id}`).length, 0)
+  assert.equal((await sql`SELECT FROM recovery_attempts WHERE meeting_id = ${ids.id}`).length, 0)
+  assert.equal((await sql`SELECT FROM availability_intervals WHERE participant_id = ${ids.member}`).length, 0)
+  const reused = await sql`INSERT INTO meetings
+    (invite_code, name, first_date, last_date, time_zone, min_minutes, max_minutes, capacity, response_deadline, expires_at)
+    SELECT ${code}, name, first_date, last_date, time_zone, min_minutes, max_minutes, capacity, response_deadline, expires_at
+    FROM meetings WHERE invite_code = ${future} RETURNING id`
+  assert.equal(reused.length, 0)
 })

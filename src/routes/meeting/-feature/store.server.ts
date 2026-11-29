@@ -112,7 +112,10 @@ async function withMeeting(code: string, token: string | undefined, now?: number
              (extract(epoch FROM expires_at) * 1000)::float8 AS expires
       FROM meetings WHERE invite_code = ${code}
       ${change ? sql`FOR UPDATE` : sql`FOR SHARE`}`
-    if (!row) return { state: 'missing' } as const
+    if (!row) {
+      const issued = await sql`SELECT FROM issued_invites WHERE code_hash = sha256(convert_to(${code}, 'UTF8'))`
+      return issued.length ? { state: 'expired' } as const : { state: 'missing' } as const
+    }
     const { id, ...meeting } = row
     const entry = await readEntry(sql, id, meeting, token, now ?? Date.now())
     if (change && await change(sql, id, entry)) return readEntry(sql, id, meeting, token, now ?? Date.now())
