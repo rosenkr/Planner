@@ -51,9 +51,12 @@ export function ParticipantEditor({ entry, deadlineLabel, onEntry }: {
     <AvailabilityEditor meetingName={meeting.name} firstDate={meeting.firstDate} lastDate={meeting.lastDate} timeZone={meeting.timeZone}
       initialSchedule={entry.draft} disabled={submitting} onDraftChange={schedule => save(schedule, false)} />
     <section className="meeting-response">
-      <p>Respond by <strong>{deadlineLabel}</strong>. Results are available sooner if everyone submits.</p>
-      {submitted && <p>Your last submission counts. You can update it while responses are open.</p>}
-      <button className="meeting-action" disabled={submitting} onClick={() => save(draft.current, true)}>
+      <p>Respond by <strong>{deadlineLabel}</strong>.</p>
+      <p>{submitted
+        ? 'Your last submission counts. Submit again to include any draft changes.'
+        : 'Your draft saves automatically. Submit once for all dates to cast your vote.'}</p>
+      <p id="submission-window">You can change your slots until the deadline or until all participants have cast their vote.</p>
+      <button className="meeting-action" aria-describedby="submission-window" disabled={submitting} onClick={() => save(draft.current, true)}>
         {submitted ? 'Update submission' : Object.keys(draft.current).length ? 'Submit availability' : 'Submit no availability'}
       </button>
       <p role="status">{status}</p>
