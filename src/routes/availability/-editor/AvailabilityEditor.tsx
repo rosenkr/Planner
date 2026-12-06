@@ -9,7 +9,7 @@ const dateFormat = new Intl.DateTimeFormat('en-GB', {
   weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC',
 })
 
-type Props = { meetingName: string; firstDate: string; lastDate: string; timeZone: string; initialSchedule?: Schedule; onDraftChange?: (value: Schedule) => void; disabled?: boolean }
+type Props = { meetingName: string; firstDate: string; firstStartMinute?: number; lastDate: string; timeZone: string; initialSchedule?: Schedule; onDraftChange?: (value: Schedule) => void; disabled?: boolean }
 type DayDraft = { windows: Interval[]; beforeAdd?: Interval[] }
 const emptyDay: DayDraft = { windows: [] }
 
@@ -19,10 +19,15 @@ function shiftDate(day: string, offset: number) {
   return date.toISOString().slice(0, 10)
 }
 
-export function AvailabilityEditor({ meetingName, firstDate, lastDate, timeZone, initialSchedule, onDraftChange, disabled }: Props) {
+export function AvailabilityEditor({ meetingName, firstDate, firstStartMinute = 0, lastDate, timeZone, initialSchedule, onDraftChange, disabled }: Props) {
   const [day, setDay] = useState(firstDate)
   const [schedule, setSchedule] = useState<Record<string, DayDraft>>(() =>
-    Object.fromEntries(Object.entries(initialSchedule ?? {}).map(([date, windows]) => [date, { windows }])))
+    Object.fromEntries(Object.entries(initialSchedule ?? {}).map(([date, windows]) => [date, {
+      windows: date === firstDate && firstStartMinute > 0
+        ? windows.filter(w => w.end > firstStartMinute).map(w => ({ start: Math.max(w.start, firstStartMinute), end: w.end }))
+        : windows,
+    }])))
+  const dayStart = day === firstDate ? firstStartMinute : 0
   const draft = schedule[day] ?? emptyDay
 
   const saveWindows = useCallback((next: Interval[], isAddition = false) => {
@@ -56,9 +61,9 @@ export function AvailabilityEditor({ meetingName, firstDate, lastDate, timeZone,
       <h2 className="availability-date" aria-live="polite"><time dateTime={day}>{dateFormat.format(new Date(day + 'T00:00:00Z'))}</time></h2>
       <p className="availability-hint">Drag to add or move a time. Use the triangles to resize. Ctrl+Z (⌘Z on Mac) undoes the last addition.</p>
       <div className="availability-layout">
-        <DayTimeline key={day} windows={draft.windows} onChange={saveWindows} />
+        <DayTimeline key={day} dayStart={dayStart} windows={draft.windows} onChange={saveWindows} />
         <div className="availability-sidebar">
-          <WindowForm key={day} onAdd={window => saveWindows([...draft.windows, window], true)} />
+          <WindowForm key={day} dayStart={dayStart} onAdd={window => saveWindows([...draft.windows, window], true)} />
           <nav className="availability-dates" aria-label="Meeting dates">
             <button type="button" disabled={day === firstDate} onClick={() => setDay(shiftDate(day, -1))}>Previous</button>
             <button type="button" disabled={day === lastDate} onClick={() => setDay(shiftDate(day, 1))}>Next</button>

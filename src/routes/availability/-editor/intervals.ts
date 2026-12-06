@@ -13,19 +13,19 @@ function snap(minutes: number) {
   return Math.round(minutes / STEP) * STEP
 }
 
-export function editInterval(edit: Edit, minutes: number): Interval {
+export function editInterval(edit: Edit, minutes: number, dayStart = 0): Interval {
   if (edit.kind === 'create') {
-    const anchor = clamp(snap(edit.anchor), 0, DAY)
-    const point = clamp(snap(minutes), 0, DAY)
+    const anchor = clamp(snap(edit.anchor), dayStart, DAY)
+    const point = clamp(snap(minutes), dayStart, DAY)
     const start = Math.min(anchor, point, DAY - STEP)
     return { start, end: Math.max(anchor, point, start + STEP) }
   }
 
   const { start, end } = edit.original
   const delta = snap(minutes - edit.anchor)
-  if (edit.kind === 'start') return { start: clamp(start + delta, 0, end - STEP), end }
+  if (edit.kind === 'start') return { start: clamp(start + delta, dayStart, end - STEP), end }
   if (edit.kind === 'end') return { start, end: clamp(end + delta, start + STEP, DAY) }
-  const shift = clamp(delta, -start, DAY - end)
+  const shift = clamp(delta, dayStart - start, DAY - end)
   return { start: start + shift, end: end + shift }
 }
 

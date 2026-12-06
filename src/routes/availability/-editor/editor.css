@@ -61,7 +61,7 @@
   overflow-y: auto;
   overscroll-behavior-y: contain;
 }
-.availability-day { height: calc(24 * var(--hour-height)); user-select: none; }
+.availability-day { min-height: 100%; user-select: none; }
 .availability-ruler { position: relative; touch-action: pan-y; background: var(--color-page-background); }
 .availability-ruler span {
   position: absolute;
@@ -81,9 +81,15 @@
   cursor: crosshair;
   border-left: 1px solid var(--color-border);
   background-color: var(--color-page-background);
-  background-image: linear-gradient(to bottom, var(--color-border) 1px, transparent 1px),
-                    linear-gradient(to bottom, var(--color-timeline-grid) 1px, transparent 1px);
-  background-size: 100% calc(100% / 24), 100% calc(100% / 48);
+}
+.availability-grid-line {
+  position: absolute;
+  inset-inline: 0;
+  border-top: 1px solid var(--color-timeline-grid);
+  pointer-events: none;
+}
+.availability-grid-line[data-hour] {
+  border-color: var(--color-border);
 }
 .availability-block {
   position: absolute;

@@ -3,9 +3,9 @@ import { DAY, STEP, formatTime, type Interval } from './intervals'
 
 const times = Array.from({ length: DAY / STEP + 1 }, (_, i) => i * STEP)
 
-export function WindowForm({ onAdd }: { onAdd: (window: Interval) => void }) {
-  const [start, setStart] = useState(9 * 60)
-  const [end, setEnd] = useState(10 * 60)
+export function WindowForm({ dayStart, onAdd }: { dayStart: number; onAdd: (window: Interval) => void }) {
+  const [start, setStart] = useState(dayStart || 9 * 60)
+  const [end, setEnd] = useState(Math.min(start + 60, DAY))
   const [showHelp, setShowHelp] = useState(false)
 
   return (
@@ -26,7 +26,7 @@ export function WindowForm({ onAdd }: { onAdd: (window: Interval) => void }) {
             setStart(next)
             setEnd(Math.max(end, next + STEP))
           }}>
-            {times.slice(0, -1).map(time => <option key={time} value={time}>{formatTime(time)}</option>)}
+            {times.slice(dayStart / STEP, -1).map(time => <option key={time} value={time}>{formatTime(time)}</option>)}
           </select>
         </label>
         <label>End

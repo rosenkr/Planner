@@ -13,6 +13,15 @@ test('moving preserves duration at either day boundary', () => {
   assert.deepEqual(editInterval(drag, 1500), { start: 1365, end: DAY })
 })
 
+test('creating, moving and resizing respect the first meeting time', () => {
+  const dayStart = 375 // 06:15
+  const original = { start: 390, end: 450 }
+  assert.deepEqual(editInterval({ kind: 'create', anchor: 405 }, 300, dayStart), { start: 375, end: 405 })
+  assert.deepEqual(editInterval({ kind: 'move', anchor: 390, original }, 300, dayStart), { start: 375, end: 435 })
+  assert.deepEqual(editInterval({ kind: 'start', anchor: 390, original }, 300, dayStart), { start: 375, end: 450 })
+  assert.deepEqual(editInterval({ kind: 'create', anchor: DAY }, 0, DAY - 15), { start: DAY - 15, end: DAY })
+})
+
 test('resizing cannot invert an interval or collapse it below one step', () => {
   const original = { start: 480, end: 600 }
   assert.deepEqual(editInterval({ kind: 'start', anchor: 480, original }, 760), { start: 585, end: 600 })

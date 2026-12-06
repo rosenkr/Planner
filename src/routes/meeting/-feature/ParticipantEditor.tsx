@@ -49,7 +49,7 @@ export function ParticipantEditor({ entry, deadlineLabel, onEntry }: {
   return <>
     <RecoveryCode key={entry.recoveryCode} meetingCode={meeting.code} initialCode={entry.recoveryCode} />
     <AvailabilityEditor meetingName={meeting.name} firstDate={meeting.firstDate} lastDate={meeting.lastDate} timeZone={meeting.timeZone}
-      initialSchedule={entry.draft} disabled={submitting} onDraftChange={schedule => save(schedule, false)} />
+      firstStartMinute={meeting.firstStartMinute} initialSchedule={entry.draft} disabled={submitting} onDraftChange={schedule => save(schedule, false)} />
     <section className="meeting-response">
       <p>Respond by <strong>{deadlineLabel}</strong>.</p>
       <p>{submitted

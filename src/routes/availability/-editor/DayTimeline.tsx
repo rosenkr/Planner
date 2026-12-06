@@ -1,12 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { DAY, editInterval, formatTime, type Edit, type Interval } from './intervals'
 
-const hours = Array.from({ length: 25 }, (_, i) => i)
+const halfHours = Array.from({ length: DAY / 30 }, (_, i) => i * 30)
 type Drag = { id: number; edit: Edit; index: number }
-type Props = { windows: Interval[]; onChange: (windows: Interval[], isAddition?: boolean) => void }
+type Props = { dayStart: number; windows: Interval[]; onChange: (windows: Interval[], isAddition?: boolean) => void }
 type Menu = { x: number; y: number; interval: Interval }
 
-export function DayTimeline({ windows, onChange }: Props) {
+export function DayTimeline({ dayStart, windows, onChange }: Props) {
+  const duration = DAY - dayStart
+  const ticks = halfHours.filter(minute => minute > dayStart)
+  const labels = [dayStart, ...ticks.filter(minute => minute % 60 === 0 && minute - dayStart >= 60), DAY]
+  const position = (minute: number) => (minute - dayStart) / duration * 100 + '%'
   const viewport = useRef<HTMLDivElement>(null)
   const lane = useRef<HTMLDivElement>(null)
   const active = useRef<Drag | null>(null)
@@ -50,7 +54,7 @@ export function DayTimeline({ windows, onChange }: Props) {
   useLayoutEffect(() => {
     const scroller = viewport.current!
     let height = scroller.clientHeight
-    scroller.scrollTop = (scroller.scrollHeight - height) / 2
+    scroller.scrollTop = dayStart ? 0 : (scroller.scrollHeight - height) / 2
     const observer = new ResizeObserver(() => {
       const nextHeight = scroller.clientHeight
       scroller.scrollTop += (height - nextHeight) / 2
@@ -61,15 +65,15 @@ export function DayTimeline({ windows, onChange }: Props) {
       observer.disconnect()
       cancelAnimationFrame(frame.current)
     }
-  }, [])
+  }, [dayStart])
 
   function minuteAt(y: number) {
     const rect = lane.current!.getBoundingClientRect()
-    return (y - rect.top) / rect.height * DAY
+    return dayStart + (y - rect.top) / rect.height * duration
   }
 
   function showPreview(drag: Drag) {
-    setPreview({ index: drag.index, window: editInterval(drag.edit, minuteAt(pointerY.current)) })
+    setPreview({ index: drag.index, window: editInterval(drag.edit, minuteAt(pointerY.current), dayStart) })
   }
 
   // Continue a drag beyond the visible hours by holding near the viewport edge.
@@ -117,7 +121,7 @@ export function DayTimeline({ windows, onChange }: Props) {
     active.current = null
     setPreview(null)
     if (commit) {
-      const result = editInterval(drag.edit, minuteAt(event.clientY))
+      const result = editInterval(drag.edit, minuteAt(event.clientY), dayStart)
       onChange([...windows.filter((_, i) => i !== drag.index), result], drag.edit.kind === 'create')
     }
   }
@@ -132,19 +136,21 @@ export function DayTimeline({ windows, onChange }: Props) {
           <span>{preview ? formatTime(preview.window.start) + ' – ' + formatTime(preview.window.end) : 'Availability'}</span>
         </div>
         <div ref={viewport} className="availability-viewport" tabIndex={0} aria-label="Daily timeline, scroll to view other hours" role="region">
-          <div className="availability-day">
+          <div className="availability-day" style={{ height: `calc(${duration / 60} * var(--hour-height))` }}>
             <div className="availability-ruler" aria-hidden="true">
-              {hours.map(hour => <span key={hour} style={{ top: hour / 24 * 100 + '%' }}>{formatTime(hour * 60)}</span>)}
+              {labels.map(minute => <span key={minute} style={{ top: position(minute) }}>{formatTime(minute)}</span>)}
             </div>
             <div ref={lane} className="availability-lane"
               onPointerDown={event => begin(event, 'create')}
               onPointerMove={move} onPointerUp={event => finish(event, true)}
               onPointerCancel={event => finish(event, false)} onLostPointerCapture={event => finish(event, false)}>
+              {ticks.map(minute => <div key={minute} aria-hidden="true" className="availability-grid-line"
+                data-hour={minute % 60 === 0 || undefined} style={{ top: position(minute) }} />)}
               {visible.map((window, index) => {
                 const label = formatTime(window.start) + ' – ' + formatTime(window.end)
                 return (
                   <div key={index} className="availability-block" title={label}
-                    data-day-start={window.start === 0 || undefined} data-day-end={window.end === DAY || undefined}
+                    data-day-start={window.start === dayStart || undefined} data-day-end={window.end === DAY || undefined}
                     onContextMenu={event => {
                       event.preventDefault()
                       if (active.current) return
@@ -154,7 +160,7 @@ export function DayTimeline({ windows, onChange }: Props) {
                         interval: window,
                       })
                     }}
-                    style={{ top: window.start / DAY * 100 + '%', height: (window.end - window.start) / DAY * 100 + '%' }}
+                    style={{ top: position(window.start), height: (window.end - window.start) / duration * 100 + '%' }}
                     onPointerDown={event => begin(event, 'move', index)}>
                     <span className="availability-handle start" title="Drag start time"
                       onPointerDown={event => begin(event, 'start', index)}>
