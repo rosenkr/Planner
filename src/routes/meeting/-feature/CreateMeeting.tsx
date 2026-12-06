@@ -1,4 +1,5 @@
 import { RecoveryCode } from '../../../recovery/RecoveryCode'
+import { Temporal } from '@js-temporal/polyfill'
 import { useEffect, useId, useRef, useState, type ChangeEvent, type InputHTMLAttributes, type ReactNode, type RefObject } from 'react'
 import { incompleteDateError, meetingDateError, meetingFieldErrors, type MeetingFieldErrors, type MeetingInput } from './meeting'
 import { firstMeetingInstant, deadlineLimits, formatDeadline, quarterHour, responseWindow } from './deadline'
@@ -167,7 +168,14 @@ export function CreateMeeting() {
   const [serverErrors, setServerErrors] = useState<MeetingFieldErrors>({})
   const [busy, setBusy] = useState(false)
   const sending = useRef(false)
-  useEffect(() => { setZone(Intl.DateTimeFormat().resolvedOptions().timeZone || '') }, [])
+  useEffect(() => {
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+    setZone(timeZone || '')
+    const tomorrow = Temporal.Now.plainDateISO(timeZone).add({ days: 1 })
+    setForm(current => current.firstDate || current.lastDate ? current : {
+      ...current, firstDate: tomorrow.toString(), lastDate: tomorrow.add({ days: 1 }).toString(),
+    })
+  }, [])
   useEffect(() => {
     if (code) return
     const timer = window.setInterval(() => setNow(Date.now() + clockOffset.current), 1000)
@@ -196,8 +204,15 @@ export function CreateMeeting() {
   }
 
   function update(field: keyof typeof form, value: string) {
-    if (field === 'firstDate') setChosenDeadline(undefined)
     setForm(current => ({ ...current, [field]: value }))
+  }
+
+  function updateFirstDate(value: string) {
+    setChosenDeadline(undefined)
+    const validStart = !meetingDateError(value, new Date().getFullYear()) && (!earliest || value >= earliest)
+    setForm(current => ({
+      ...current, firstDate: value, lastDate: validStart && current.firstDate !== value ? value : current.lastDate,
+    }))
   }
 
   return (
@@ -234,7 +249,7 @@ export function CreateMeeting() {
               clearFormResult()
             }}>Random</button>} />
           <div className="meeting-pair">
-            <MeetingDateField label="No earlier than" min={earliest} dateError={errors.firstDate} value={form.firstDate} onChange={value => update('firstDate', value)} />
+            <MeetingDateField label="No earlier than" min={earliest} dateError={errors.firstDate} value={form.firstDate} onChange={updateFirstDate} />
             <MeetingDateField label="No later than" min={errors.firstDate ? earliest : form.firstDate} dateError={errors.lastDate} value={form.lastDate} onChange={value => update('lastDate', value)} />
           </div>
           <div>
