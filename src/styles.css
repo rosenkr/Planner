@@ -9,9 +9,59 @@
   }
 }
 
-@theme {
+@theme static {
   --color-page-background: #091510;
   --color-content-background: #10211b;
+  --color-ink: #f1f5f9;
+  --color-muted: #aac5b8;
+  --color-accent: #a8e6c5;
+  --color-on-accent: #091510;
+  --color-border: #496553;
+  --color-tinted: #192f26;
+  --color-disabled-background: #30463b;
+  --color-disabled-text: #c1cfc6;
+  --color-error: #ffc6b9;
+  --color-success: #a8e6c5;
+  --color-warning: #f2d478;
+  --color-urgent: #ffab75;
+  --color-timeline-grid: #213a2d;
+  --color-interval: #295a45;
+  --color-interval-border: #65a984;
+  --color-interval-text: #e6fff0;
+  --color-interval-control: #224c3a;
+  --color-dot-center: #a8d8c480;
+  --color-dot-edge: #a8d8c433;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --color-page-background: #fbf6ef;
+    --color-content-background: #fffcf8;
+    --color-ink: #32252a;
+    --color-muted: #65515b;
+    --color-accent: #803453;
+    --color-on-accent: #fffaf6;
+    --color-border: #aa8c98;
+    --color-tinted: #f4e5e9;
+    --color-disabled-background: #ecdee2;
+    --color-disabled-text: #624e57;
+    --color-error: #922f26;
+    --color-success: #28623f;
+    --color-warning: #78560a;
+    --color-urgent: #903c10;
+    --color-timeline-grid: #e9dbe0;
+    --color-interval: #ecd0dc;
+    --color-interval-border: #985c75;
+    --color-interval-text: #50223a;
+    --color-interval-control: #e3bece;
+    --color-dot-center: #bc809999;
+    --color-dot-edge: #bc80994d;
+  }
 }
 
 * {
@@ -26,6 +76,7 @@ body,
 
 body {
   margin: 0;
+  color: var(--color-ink);
 }
 
 
@@ -34,7 +85,7 @@ body {
   /* The repeating layer exposes the gradient only through the dots. */
   background-image:
     radial-gradient(circle, transparent 1px, var(--color-page-background) 1px),
-    radial-gradient(ellipse farthest-corner, #a8d8c480, #a8d8c433 70%, transparent);
+    radial-gradient(ellipse farthest-corner, var(--color-dot-center), var(--color-dot-edge) 70%, transparent);
   background-size: 24px 24px, 100% 100%;
   /* Center the gap between two dot columns on the panel. */
   background-position: calc(50% - 12px) top, center;

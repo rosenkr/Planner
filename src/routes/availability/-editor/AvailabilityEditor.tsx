@@ -49,9 +49,9 @@ export function AvailabilityEditor({ meetingName, firstDate, lastDate, timeZone,
 
   return (
     <section className="availability-editor" inert={disabled}>
-      <header className="border-b border-emerald-100/15 pb-4">
+      <header className="border-b border-border pb-4">
         <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">{meetingName}</h1>
-        <p className="mt-2 text-sm text-emerald-100/70">Meeting time zone · {timeZone}</p>
+        <p className="mt-2 text-sm text-muted">Meeting time zone · {timeZone}</p>
       </header>
       <h2 className="availability-date" aria-live="polite"><time dateTime={day}>{dateFormat.format(new Date(day + 'T00:00:00Z'))}</time></h2>
       <p className="availability-hint">Drag to add or move a time. Use the triangles to resize. Ctrl+Z (⌘Z on Mac) undoes the last addition.</p>
