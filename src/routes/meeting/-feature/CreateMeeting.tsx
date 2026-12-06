@@ -1,5 +1,5 @@
 import { RecoveryCode } from '../../../recovery/RecoveryCode'
-import { useEffect, useId, useRef, useState, type ChangeEvent, type InputHTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ChangeEvent, type InputHTMLAttributes, type ReactNode, type RefObject } from 'react'
 import { incompleteDateError, meetingDateError, meetingFieldErrors, type MeetingFieldErrors, type MeetingInput } from './meeting'
 import { firstMeetingInstant, deadlineLimits, formatDeadline, quarterHour, responseWindow } from './deadline'
 import { DAY, STEP, formatTime } from '../../availability/-editor/intervals'
@@ -24,6 +24,48 @@ function formatDateEntry(text: string) {
   return `${year}-${month}-${day}`
 }
 
+function NumberStepper({ inputRef, label }: { inputRef: RefObject<HTMLInputElement | null>, label: string }) {
+  const timer = useRef<number | undefined>(undefined)
+  const repeated = useRef(false)
+
+  function stopRepeat() {
+    window.clearTimeout(timer.current)
+  }
+  useEffect(() => stopRepeat, [])
+
+  function step(direction: 'Increase' | 'Decrease') {
+    const input = inputRef.current
+    if (!input || input.matches(':disabled')) return
+    const previous = input.value
+    if (direction === 'Increase') input.stepUp()
+    else input.stepDown()
+    if (input.value !== previous) input.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+
+  return <div className="meeting-number-stepper">
+    {(['Increase', 'Decrease'] as const).map(direction => (
+      <button key={direction} type="button" aria-label={`${direction} ${label}`} tabIndex={-1}
+        onPointerDown={event => {
+          if (!event.isPrimary || event.button !== 0) return
+          event.preventDefault()
+          inputRef.current?.focus()
+          stopRepeat()
+          repeated.current = false
+          function repeat() {
+            step(direction)
+            repeated.current = true
+            timer.current = window.setTimeout(repeat, 100)
+          }
+          timer.current = window.setTimeout(repeat, 400)
+        }}
+        onPointerUp={stopRepeat} onPointerLeave={stopRepeat} onPointerCancel={stopRepeat}
+        onClick={event => { if (!repeated.current || event.detail === 0) step(direction) }}>
+        <span aria-hidden="true" />
+      </button>
+    ))}
+  </div>
+}
+
 function MeetingField({ label, error, value, action, ...inputProps }: InputHTMLAttributes<HTMLInputElement> & {
   label: string
   error?: string
@@ -31,18 +73,24 @@ function MeetingField({ label, error, value, action, ...inputProps }: InputHTMLA
   value: string
 }) {
   const id = useId()
+  const inputRef = useRef<HTMLInputElement>(null)
   const [touched, setTouched] = useState(false)
   const message = (touched || value) && error
+  const input = <input {...inputProps} id={id} ref={inputRef} required value={value} onBlur={() => setTouched(true)}
+    aria-invalid={Boolean(message)} aria-describedby={message ? id + '-error' : undefined} />
   return (
     <div>
-      <div className={action ? 'meeting-field-with-action' : undefined}>
-        <label>{label}
-          <input {...inputProps} required value={value} onBlur={() => setTouched(true)}
-            aria-invalid={Boolean(message)} aria-describedby={message ? id : undefined} />
-        </label>
+      {inputProps.type === 'number' ? <>
+        <label htmlFor={id}>{label}</label>
+        <div className="meeting-number-field">
+          {input}
+          <NumberStepper inputRef={inputRef} label={label} />
+        </div>
+      </> : <div className={action ? 'meeting-field-with-action' : undefined}>
+        <label>{label}{input}</label>
         {action}
-      </div>
-      {message && <p className="meeting-error" id={id} role="status">{message}</p>}
+      </div>}
+      {message && <p className="meeting-error" id={id + '-error'} role="status">{message}</p>}
     </div>
   )
 }

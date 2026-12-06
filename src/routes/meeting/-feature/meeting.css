@@ -18,11 +18,33 @@
 .meeting-field-with-action { position: relative; }
 .meeting-field-with-action input { padding-right: 5rem; }
 .meeting-field-with-action button {
-  position: absolute; right: 1px; bottom: 1px; height: calc(2.75rem - 2px); width: 4.5rem;
+  position: absolute; right: 4px; bottom: 4px; height: calc(2.75rem - 8px); width: 4.5rem;
+  border: 1px solid var(--color-border);
   border-radius: .4rem; color: var(--color-accent); font-size: .875rem; font-weight: 600; cursor: pointer;
 }
 .meeting-field-with-action button:hover { background: var(--color-tinted); }
 .meeting-field-with-action button:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
+.meeting-number-field { position: relative; margin-top: .4rem; font-size: .875rem; }
+.meeting-number-field input[type="number"] { appearance: textfield; padding-right: 3.25rem; }
+.meeting-number-field input::-webkit-inner-spin-button,
+.meeting-number-field input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.meeting-number-stepper {
+  position: absolute; inset: 1px 1px 1px auto; width: 2.75rem; display: grid; grid-template-rows: 1fr 1fr;
+  border-left: 1px solid var(--color-border); border-radius: 0 .4rem .4rem 0; overflow: hidden;
+}
+.meeting-number-stepper button {
+  display: grid; place-items: center; cursor: pointer; touch-action: manipulation;
+  color: var(--color-accent); background: var(--color-tinted);
+}
+.meeting-number-stepper button + button { border-top: 1px solid var(--color-border); }
+.meeting-number-stepper button:hover:enabled, .meeting-number-stepper button:active:enabled {
+  background: var(--color-accent); color: var(--color-on-accent);
+}
+.meeting-number-stepper span {
+  width: .65rem; height: .65rem; border: solid currentColor; border-width: 2px 2px 0 0;
+  transform: translateY(25%) rotate(-45deg);
+}
+.meeting-number-stepper button + button span { transform: translateY(-25%) rotate(135deg); }
 .meeting-page .meeting-error, .meeting-response .meeting-error { margin-top: .35rem; color: var(--color-error); font-size: .85rem; }
 .meeting-page .response-window { margin-top: .35rem; font-size: .85rem; }
 .response-window[data-color="green"] { color: var(--color-success); }
