@@ -14,6 +14,14 @@
 .meeting-form .meeting-checkbox { display: flex; align-items: center; gap: .5rem; cursor: pointer; }
 .meeting-checkbox input { width: 1rem; height: 1rem; accent-color: #a8e6c5; }
 .meeting-date { position: relative; }
+.meeting-field-with-action { position: relative; }
+.meeting-field-with-action input { padding-right: 5rem; }
+.meeting-field-with-action button {
+  position: absolute; right: 1px; bottom: 1px; height: calc(2.75rem - 2px); width: 4.5rem;
+  border-radius: .4rem; color: #a8e6c5; font-size: .875rem; font-weight: 600; cursor: pointer;
+}
+.meeting-field-with-action button:hover { background: #192f26; }
+.meeting-field-with-action button:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
 .meeting-page .meeting-error, .meeting-response .meeting-error { margin-top: .35rem; color: #ffc6b9; font-size: .85rem; }
 .meeting-page .response-window { margin-top: .35rem; font-size: .85rem; }
 .response-window[data-color="green"] { color: #a8e6c5; }

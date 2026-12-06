@@ -1,10 +1,11 @@
 import { RecoveryCode } from '../../../recovery/RecoveryCode'
-import { useEffect, useId, useRef, useState, type ChangeEvent, type InputHTMLAttributes } from 'react'
+import { useEffect, useId, useRef, useState, type ChangeEvent, type InputHTMLAttributes, type ReactNode } from 'react'
 import { incompleteDateError, meetingDateError, meetingFieldErrors, type MeetingFieldErrors, type MeetingInput } from './meeting'
 import { firstMeetingInstant, deadlineLimits, formatDeadline, quarterHour, responseWindow } from './deadline'
 import { DAY, STEP, formatTime } from '../../availability/-editor/intervals'
 import { generateLink } from './operations'
 import { ShareLink } from './ShareLink'
+import { suggestMeetingName } from './meetingNames'
 import './meeting.css'
 
 const initial = {
@@ -23,9 +24,10 @@ function formatDateEntry(text: string) {
   return `${year}-${month}-${day}`
 }
 
-function MeetingField({ label, error, value, ...inputProps }: InputHTMLAttributes<HTMLInputElement> & {
+function MeetingField({ label, error, value, action, ...inputProps }: InputHTMLAttributes<HTMLInputElement> & {
   label: string
   error?: string
+  action?: ReactNode
   value: string
 }) {
   const id = useId()
@@ -33,10 +35,13 @@ function MeetingField({ label, error, value, ...inputProps }: InputHTMLAttribute
   const message = (touched || value) && error
   return (
     <div>
-      <label>{label}
-        <input {...inputProps} required value={value} onBlur={() => setTouched(true)}
-          aria-invalid={Boolean(message)} aria-describedby={message ? id : undefined} />
-      </label>
+      <div className={action ? 'meeting-field-with-action' : undefined}>
+        <label>{label}
+          <input {...inputProps} required value={value} onBlur={() => setTouched(true)}
+            aria-invalid={Boolean(message)} aria-describedby={message ? id : undefined} />
+        </label>
+        {action}
+      </div>
       {message && <p className="meeting-error" id={id} role="status">{message}</p>}
     </div>
   )
@@ -136,6 +141,12 @@ export function CreateMeeting() {
   const voting = deadline !== undefined ? responseWindow(deadline - now) : undefined
   const review = start !== undefined && deadline !== undefined ? responseWindow(start - deadline) : undefined
   const ready = Object.keys(errors).length === 0
+  function clearFormResult() {
+    setCode('')
+    setError('')
+    setServerErrors({})
+  }
+
   function update(field: keyof typeof form, value: string) {
     if (field === 'firstDate') setChosenDeadline(undefined)
     setForm(current => ({ ...current, [field]: value }))
@@ -144,7 +155,7 @@ export function CreateMeeting() {
   return (
     <section className="meeting-page">
       <h1>Plan a meeting with your team</h1>
-      <form className="meeting-form" onChange={() => { setCode(''); setError(''); setServerErrors({}) }} onSubmit={async event => {
+      <form className="meeting-form" onChange={clearFormResult} onSubmit={async event => {
         event.preventDefault()
         if (code || !ready || sending.current) return
         sending.current = true
@@ -169,7 +180,11 @@ export function CreateMeeting() {
         finally { sending.current = false; setBusy(false) }
       }}>
         <fieldset disabled={busy}>
-          <MeetingField label="Meeting name" error={errors.name} value={form.name} onChange={e => update('name', e.target.value)} />
+          <MeetingField label="Meeting name" error={errors.name} value={form.name} onChange={e => update('name', e.target.value)}
+            action={<button type="button" aria-label="Random meeting name" onClick={() => {
+              update('name', suggestMeetingName(form.name))
+              clearFormResult()
+            }}>Random</button>} />
           <div className="meeting-pair">
             <MeetingDateField label="No earlier than" min={earliest} dateError={errors.firstDate} value={form.firstDate} onChange={value => update('firstDate', value)} />
             <MeetingDateField label="No later than" min={errors.firstDate ? earliest : form.firstDate} dateError={errors.lastDate} value={form.lastDate} onChange={value => update('lastDate', value)} />
