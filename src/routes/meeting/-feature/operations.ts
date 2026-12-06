@@ -13,9 +13,10 @@ function validateCode(code: string) {
 export const generateLink = createServerFn({ method: 'POST' })
   .validator((data: MeetingInput) => data)
   .handler(async ({ data }) => {
-    try { return await createMeetingRegistration(data, getBrowserToken()) }
+    const now = Date.now()
+    try { return await createMeetingRegistration(data, getBrowserToken(), now) }
     catch (cause) {
-      if (cause instanceof MeetingValidationError) return { errors: cause.fields }
+      if (cause instanceof MeetingValidationError) return { errors: cause.fields, now }
       console.error('Could not create meeting', cause instanceof Error ? cause.name : 'Database error')
       throw new Error('Could not save the meeting. Try again.')
     }

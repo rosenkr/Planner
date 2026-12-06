@@ -4,7 +4,6 @@ import type { TransactionSql } from 'postgres'
 import { database } from '../../../db/client.server.ts'
 import { issueRecoveryCode, recoverSession, sessionKey } from '../../../recovery/credentials.server.ts'
 import { meetingDateError, meetingFieldErrors, type Entry, type MeetingFieldErrors, type MeetingInfo, type MeetingInput } from './meeting.ts'
-import { deadlineLimits, deadlineInstant } from './deadline.ts'
 import type { Schedule } from './recommendations.ts'
 import { DAY, STEP, mergeIntervals } from '../../availability/-editor/intervals.ts'
 
@@ -31,17 +30,16 @@ export class MeetingValidationError extends Error {
 export async function createMeetingRegistration(input: MeetingInput, token: string, now = Date.now()) {
   const errors = meetingFieldErrors(input, now)
   if (Object.keys(errors).length) throw new MeetingValidationError(errors)
-  const deadline = deadlineInstant(input.responseDeadline ?? deadlineLimits(input.firstDate)!.defaultValue, input.timeZone)!
   const expires = Temporal.PlainDate.from(input.lastDate).add({ days: 1 }).toZonedDateTime(input.timeZone).epochMilliseconds
   return database().begin(async sql => {
     for (;;) {
       const code = randomBytes(6).toString('base64url')
       const [meeting] = await sql<{ id: string }[]>`
         INSERT INTO meetings (invite_code, name, first_date, last_date, time_zone,
-                              min_minutes, max_minutes, capacity, created_at, response_deadline, expires_at)
+                              first_start_minute, min_minutes, max_minutes, capacity, created_at, response_deadline, expires_at)
         VALUES (${code}, ${input.name.trim()}, ${input.firstDate}, ${input.lastDate}, ${input.timeZone},
-                ${input.minMinutes}, ${input.maxMinutes}, ${input.capacity}, ${new Date(now)},
-                ${new Date(deadline)}, ${new Date(expires)})
+                ${input.firstStartMinute}, ${input.minMinutes}, ${input.maxMinutes}, ${input.capacity}, ${new Date(now)},
+                ${new Date(input.responseDeadline)}, ${new Date(expires)})
         ON CONFLICT (invite_code) DO NOTHING
         RETURNING id`
       if (!meeting) continue
@@ -107,7 +105,7 @@ async function withMeeting(code: string, token: string | undefined, now?: number
     // Serialize changes per meeting, including the capacity check and the last submission.
     const [row] = await sql<(MeetingInfo & { id: string })[]>`
       SELECT id, invite_code AS code, name, first_date::text AS "firstDate", last_date::text AS "lastDate",
-             time_zone AS "timeZone", min_minutes AS "minMinutes", max_minutes AS "maxMinutes", capacity,
+             first_start_minute AS "firstStartMinute", time_zone AS "timeZone", min_minutes AS "minMinutes", max_minutes AS "maxMinutes", capacity,
              (extract(epoch FROM response_deadline) * 1000)::float8 AS deadline,
              (extract(epoch FROM expires_at) * 1000)::float8 AS expires
       FROM meetings WHERE invite_code = ${code}

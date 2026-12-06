@@ -1,7 +1,8 @@
 import { RecoveryCode } from '../../../recovery/RecoveryCode'
 import { useEffect, useId, useRef, useState, type ChangeEvent, type InputHTMLAttributes } from 'react'
 import { incompleteDateError, meetingDateError, meetingFieldErrors, type MeetingFieldErrors, type MeetingInput } from './meeting'
-import { deadlineInstant, deadlineLimits, responseWindow } from './deadline'
+import { firstMeetingInstant, deadlineLimits, formatDeadline, quarterHour, responseWindow } from './deadline'
+import { DAY, STEP, formatTime } from '../../availability/-editor/intervals'
 import { generateLink } from './operations'
 import { ShareLink } from './ShareLink'
 import './meeting.css'
@@ -10,11 +11,7 @@ const initial = {
   name: '', firstDate: '', lastDate: '', minMinutes: '', maxMinutes: '', capacity: '',
 }
 
-function earliestDate(now: number) {
-  const date = new Date(now)
-  date.setDate(date.getDate() + (date.getHours() >= 22 ? 2 : 1))
-  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-')
-}
+const startMinutes = Array.from({ length: DAY / STEP }, (_, index) => index * STEP)
 
 function formatDateEntry(text: string) {
   const digits = text.replace(/\D/g, '')
@@ -107,8 +104,9 @@ export function CreateMeeting() {
   const [includeCreator, setIncludeCreator] = useState(false)
   const [creatorName, setCreatorName] = useState('')
   const [zone, setZone] = useState<string>()
-  const [customDeadlineDate, setCustomDeadlineDate] = useState<string>()
-  const [customDeadlineTime, setDeadlineTime] = useState<string>()
+  const [firstStartMinute, setFirstStartMinute] = useState(0)
+  const [chosenDeadline, setChosenDeadline] = useState<number>()
+  const clockOffset = useRef(0)
   const [now, setNow] = useState(Date.now)
   const [code, setCode] = useState('')
   const [recoveryCode, setRecoveryCode] = useState<string>()
@@ -118,29 +116,28 @@ export function CreateMeeting() {
   const sending = useRef(false)
   useEffect(() => { setZone(Intl.DateTimeFormat().resolvedOptions().timeZone || '') }, [])
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    if (code) return
+    const timer = window.setInterval(() => setNow(Date.now() + clockOffset.current), 1000)
     return () => window.clearInterval(timer)
-  }, [])
+  }, [code])
 
-  const limits = deadlineLimits(form.firstDate)
-  const deadlineDate = customDeadlineDate ?? limits?.defaultValue.slice(0, 10) ?? ''
-  const deadlineTime = customDeadlineTime ?? limits?.defaultValue.slice(11) ?? ''
-  const deadline = deadlineDate + 'T' + deadlineTime
+  const start = firstMeetingInstant(form.firstDate, firstStartMinute, zone ?? '')
+  const limits = start === undefined ? undefined : deadlineLimits(start, now)
+  const needsConfirmation = limits?.defaultValue !== undefined && chosenDeadline !== undefined && chosenDeadline < limits.earliest
+  const deadline = needsConfirmation ? limits.earliest : chosenDeadline ?? limits?.defaultValue
   const input: MeetingInput = {
     ...form, timeZone: zone ?? '', minMinutes: Number(form.minMinutes),
     maxMinutes: Number(form.maxMinutes), capacity: Number(form.capacity),
     ...(includeCreator && { creatorParticipantName: creatorName }),
-    responseDeadline: deadline,
+    firstStartMinute, responseDeadline: deadline ?? 0,
   }
-  const earliest = zone ? earliestDate(now) : undefined
+  const earliest = zone ? new Intl.DateTimeFormat('sv-SE', { timeZone: zone }).format(now) : undefined
   const errors = { ...meetingFieldErrors(input, now), ...serverErrors }
-  let deadlineDateError = meetingDateError(deadlineDate, new Date(now).getFullYear())
-  if (!deadlineDateError && limits && deadlineDate > limits.latest.slice(0, 10))
-    deadlineDateError = 'Choose a response date before the first meeting date.'
-  const instant = zone && deadlineInstant(deadline, zone)
-  const windowHint = instant && !errors.responseDeadline && !errors.firstDate ? responseWindow(instant - now) : undefined
+  const voting = deadline !== undefined ? responseWindow(deadline - now) : undefined
+  const review = start !== undefined && deadline !== undefined ? responseWindow(start - deadline) : undefined
   const ready = Object.keys(errors).length === 0
   function update(field: keyof typeof form, value: string) {
+    if (field === 'firstDate') setChosenDeadline(undefined)
     setForm(current => ({ ...current, [field]: value }))
   }
 
@@ -155,8 +152,18 @@ export function CreateMeeting() {
         setError('')
         try {
           const result = await generateLink({ data: input })
-          if ('errors' in result) setServerErrors(result.errors)
-          else { setCode(result.code); setRecoveryCode(result.recoveryCode) }
+          if ('errors' in result) {
+            clockOffset.current = result.now - Date.now()
+            setNow(result.now)
+            setChosenDeadline(input.responseDeadline)
+            const { responseDeadline, firstStartMinute, ...otherErrors } = result.errors
+            // Timing errors are recalculated from the server clock as the form stays open.
+            setServerErrors(otherErrors)
+          } else {
+            setChosenDeadline(input.responseDeadline)
+            setCode(result.code)
+            setRecoveryCode(result.recoveryCode)
+          }
         }
         catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not generate the link. Try again.') }
         finally { sending.current = false; setBusy(false) }
@@ -171,18 +178,26 @@ export function CreateMeeting() {
             <p className="meeting-note">Meeting time zone · {zone ?? 'Detecting…'}</p>
             {zone !== undefined && errors.timeZone && <p className="meeting-error" role="status">{errors.timeZone}</p>}
           </div>
-          <div role="group" aria-label="Response deadline" aria-describedby="deadline-default">
-            <div className="meeting-pair">
-              <MeetingDateField label="Response deadline date" value={deadlineDate} max={limits?.latest.slice(0, 10)}
-                dateError={deadlineDateError} onChange={setCustomDeadlineDate} />
-              <MeetingField label="Deadline time" type="time" value={deadlineTime}
-                max={deadlineDate === limits?.latest.slice(0, 10) ? '22:00' : undefined}
-                aria-details={windowHint ? 'response-window' : undefined}
-                error={deadlineDateError ? undefined : errors.responseDeadline} onChange={e => setDeadlineTime(e.target.value)} />
-            </div>
-            <p id="deadline-default" className="text-sm text-emerald-100/70">The response deadline defaults to 6 pm the day before the first possible meeting date, in the meeting time zone.</p>
-            {windowHint && <p id="response-window" className="response-window" data-color={windowHint.color}>{windowHint.text}</p>}
+          <div>
+            <label>First possible meeting time
+              <select value={firstStartMinute} aria-describedby={errors.firstStartMinute ? 'first-start-error' : undefined}
+                onChange={event => { setFirstStartMinute(Number(event.target.value)); setChosenDeadline(undefined) }}>
+                {startMinutes.map(minute => <option key={minute} value={minute}>{formatTime(minute)}</option>)}
+              </select>
+            </label>
+            {errors.firstStartMinute && <p id="first-start-error" className="meeting-error" role="status">{errors.firstStartMinute}</p>}
           </div>
+          {zone && limits?.defaultValue !== undefined && deadline !== undefined && voting && review &&
+            <div role="group" aria-labelledby="deadline-label">
+              <p id="deadline-label">Voting deadline · {formatDeadline(deadline, zone)}</p>
+              {limits.earliest < limits.latest && <input type="range" aria-label="Voting deadline"
+                aria-valuetext={formatDeadline(deadline, zone)} min={0} max={(limits.latest - limits.earliest) / quarterHour}
+                step={1} value={(deadline - limits.earliest) / quarterHour}
+                onChange={event => setChosenDeadline(limits.earliest + Number(event.target.value) * quarterHour)} />}
+              <p className="response-window" data-color={voting.color}>Voting closes in {voting.text}</p>
+              <p className="response-window" data-color={review.color}>At least {review.text} to check results before the earliest meeting</p>
+              {needsConfirmation && <p className="meeting-error" role="status">Your previous deadline is too early. Confirm the new deadline to generate the link.</p>}
+            </div>}
           <div className="meeting-pair">
             <MeetingField label="At least (min)" type="number" min={15} max={1440} step={15} placeholder="30"
               error={errors.minMinutes} value={form.minMinutes} onChange={e => update('minMinutes', e.target.value)} />
@@ -201,7 +216,7 @@ export function CreateMeeting() {
           </div>
         </fieldset>
         <div className="meeting-link-row">
-          <button className="meeting-action" disabled={!ready || busy || Boolean(code)}>{busy ? 'Generating…' : 'Generate link'}</button>
+          <button className="meeting-action" disabled={!ready || busy || Boolean(code)}>{busy ? 'Generating…' : needsConfirmation ? 'Confirm deadline and generate link' : 'Generate link'}</button>
           {code && <ShareLink code={code} />}
         </div>
         {code && <p role="status">{includeCreator ? 'You’re registered. Share this link so others can join.' : 'Share this link so participants can join.'}</p>}

@@ -1,4 +1,4 @@
-import { deadlineInstant, deadlineLimits } from './deadline.ts'
+import { firstMeetingInstant, deadlineLimits, formatDeadline, quarterHour } from './deadline.ts'
 import type { Schedule, MeetingResult } from './recommendations.ts'
 
 export type MeetingInput = {
@@ -10,7 +10,8 @@ export type MeetingInput = {
   capacity: number
   creatorParticipantName?: string
   timeZone: string
-  responseDeadline?: string
+  firstStartMinute: number
+  responseDeadline: number
 }
 
 export type MeetingInfo = Omit<MeetingInput, 'creatorParticipantName' | 'responseDeadline'> & { code: string; deadline: number; expires: number }
@@ -83,15 +84,18 @@ export function meetingFieldErrors(input: MeetingInput, now = Date.now()): Meeti
   if (!errors.firstDate && !errors.lastDate && input.lastDate < input.firstDate)
     errors.lastDate = 'Choose an end date on or after the start date.'
   if (!errors.firstDate && !errors.timeZone) {
-    const limits = deadlineLimits(input.firstDate)!
-    const value = input.responseDeadline ?? limits.defaultValue
-    const instant = deadlineInstant(value, input.timeZone)
-    if (now >= (deadlineInstant(limits.latest, input.timeZone) ?? 0))
-      errors.firstDate = 'Choose a later first date. The latest response deadline for this date has passed.'
-    else if (instant === undefined)
-      errors.responseDeadline = 'Choose a valid date and time in the meeting time zone.'
-    else if (instant <= now) errors.responseDeadline = 'Choose a response deadline in the future.'
-    else if (value > limits.latest) errors.responseDeadline = 'Choose a deadline by 10 pm on the day before the first meeting date.'
+    const start = firstMeetingInstant(input.firstDate, input.firstStartMinute, input.timeZone)
+    if (start === undefined) {
+      errors.firstStartMinute = 'Choose a valid quarter-hour start time in the meeting time zone.'
+    } else {
+      const { earliest, latest } = deadlineLimits(start, now)
+      if (latest < earliest)
+        errors.firstStartMinute = 'The earliest possible meeting start is ' + formatDeadline(earliest + quarterHour, input.timeZone) + '.'
+      else if (!Number.isSafeInteger(input.responseDeadline) || input.responseDeadline % quarterHour !== 0 ||
+        input.responseDeadline < earliest || input.responseDeadline > latest)
+        errors.responseDeadline = 'Choose a voting deadline between ' + formatDeadline(earliest, input.timeZone) +
+          ' and ' + formatDeadline(latest, input.timeZone) + '.'
+    }
   }
   return errors
 }

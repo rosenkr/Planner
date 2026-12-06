@@ -1,22 +1,35 @@
 import { Temporal } from '@js-temporal/polyfill'
+import { DAY, STEP, formatTime } from '../../availability/-editor/intervals.ts'
 
-export function deadlineLimits(firstDate: string) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(firstDate)) return
+export const quarterHour = STEP * 60_000
+
+export function firstMeetingInstant(date: string, minute: number, zone: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !zone || !Number.isInteger(minute) ||
+    minute < 0 || minute >= DAY || minute % STEP !== 0) return
   try {
-    const previousDay = Temporal.PlainDate.from(firstDate).subtract({ days: 1 }).toString()
-    return { defaultValue: previousDay + 'T18:00', latest: previousDay + 'T22:00' }
+    const local = Temporal.PlainDateTime.from(date + 'T' + formatTime(minute))
+    const zoned = local.toZonedDateTime(zone)
+    // A skipped wall-clock time cannot be offered as a meeting start.
+    if (zoned.toPlainDateTime().equals(local)) return zoned.epochMilliseconds
   } catch { return }
 }
 
-export function deadlineInstant(value: string, timeZone: string) {
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) || !timeZone) return
-  try {
-    return Temporal.PlainDateTime.from(value).toZonedDateTime(timeZone, { disambiguation: 'reject' }).epochMilliseconds
-  } catch { return }
+export function deadlineLimits(start: number, now: number) {
+  const earliest = Math.ceil(now / quarterHour) * quarterHour + quarterHour
+  const latest = start - quarterHour
+  const midpoint = now + (start - now) / 2
+  // At a half tick, choose the earlier deadline.
+  const nearest = Math.ceil(midpoint / quarterHour - 0.5) * quarterHour
+  const defaultValue = earliest <= latest ? Math.max(earliest, Math.min(latest, nearest)) : undefined
+  return { earliest, latest, defaultValue }
+}
+
+export function formatDeadline(instant: number, zone: string) {
+  const date = Temporal.Instant.fromEpochMilliseconds(instant).toZonedDateTimeISO(zone)
+  return `${date.toPlainDate()} ${formatTime(date.hour * 60 + date.minute)} ${zone} (UTC${date.offset})`
 }
 
 export function responseWindow(milliseconds: number) {
-  if (milliseconds <= 0) return
   const minutes = Math.floor(milliseconds / 60_000)
   const days = Math.floor(minutes / 1440)
   const hours = Math.floor(minutes / 60)
@@ -26,10 +39,9 @@ export function responseWindow(milliseconds: number) {
   }
   add(days, 'day')
   add(hours % 24, 'hour')
-  if (!days) add(minutes % 60, 'minute')
-  const time = parts.join(' and ') || 'less than a minute'
+  add(minutes % 60, 'minute')
   return {
-    color: days ? 'green' : hours >= 6 ? 'yellow' : 'orange',
-    text: 'Participants will ' + (hours < 1 ? 'only ' : '') + 'have ' + time + ' to respond.',
+    color: hours >= 24 ? 'green' : hours >= 6 ? 'yellow' : 'orange',
+    text: parts.join(' and ') || 'less than a minute',
   }
 }

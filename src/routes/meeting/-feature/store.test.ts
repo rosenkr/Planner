@@ -8,7 +8,7 @@ import { deleteExpiredMeetings } from '../../../db/expiration.server.ts'
 import { toPublicEntry } from './entry.server.ts'
 import { incompleteDateError, latestInviteEntry, meetingDateError, meetingFieldErrors, type Entry, type MeetingInput } from './meeting.ts'
 import { createMeeting, createMeetingRegistration, getEntry, joinMeeting, recoverParticipant, replaceRecoveryCode, MeetingValidationError, writeSchedule } from './store.server.ts'
-import { deadlineLimits, deadlineInstant, responseWindow } from './deadline.ts'
+import { deadlineLimits, firstMeetingInstant, responseWindow } from './deadline.ts'
 import { recommend } from './recommendations.ts'
 
 if (!process.env.DATABASE_URL && existsSync('.env')) process.loadEnvFile('.env')
@@ -30,6 +30,7 @@ before(async () => {
     '../../../db/migrations/V1__initial_schema.sql',
     '../../../recovery/V2__participant_recovery.sql',
     '../../../db/migrations/V3__meeting_expiration.sql',
+    '../../../db/migrations/V4__first_possible_meeting_time.sql',
   ]) await sql.file(fileURLToPath(new URL(migration, import.meta.url)))
 })
 
@@ -47,6 +48,7 @@ after(async () => {
 
 const input: MeetingInput = {
   name: testMeetingName, firstDate: '2026-03-29', lastDate: '2026-03-29',
+  firstStartMinute: 0, responseDeadline: Date.parse('2026-03-28T17:00Z'),
   timeZone: 'Europe/Stockholm', minMinutes: 15, maxMinutes: 60, capacity: 2,
 }
 const now = Date.parse('2026-03-01T12:00Z')
@@ -146,25 +148,38 @@ dbTest('creation validates both date fields against the year in the meeting time
   }
 })
 
-dbTest('deadline can extend past 18:00 through 22:00 in the meeting zone, only while still in the future', async () => {
-  const localEvening = Date.parse('2026-03-28T17:30Z')
-  const options = { ...input, responseDeadline: '2026-03-28T22:00' }
-  const code = await createMeeting(options, 'owner', localEvening)
-  assert.equal((await getEntry(code, undefined, Date.parse('2026-03-28T20:59:59Z'))).state, 'join')
-  assert.equal((await getEntry(code, undefined, Date.parse('2026-03-28T21:00Z'))).state, 'closed')
-  assert.ok(meetingFieldErrors({ ...options, responseDeadline: '2026-03-28T22:01' }, localEvening).responseDeadline)
-  assert.ok(meetingFieldErrors({ ...options, responseDeadline: '2026-03-28T18:30' }, localEvening).responseDeadline)
-  assert.ok(meetingFieldErrors(options, Date.parse('2026-03-28T21:00Z')).firstDate)
-  assert.equal(deadlineLimits('2028-03-01')?.defaultValue, '2028-02-29T18:00')
-  assert.equal(deadlineInstant('2026-03-29T02:30', input.timeZone), undefined)
-  assert.equal(deadlineInstant('2026-10-25T02:30', input.timeZone), undefined)
-  assert.equal(responseWindow(86400000)?.color, 'green')
-  assert.equal(responseWindow(86400000 - 1)?.color, 'yellow')
-  assert.equal(responseWindow(21600000)?.color, 'yellow')
-  assert.equal(responseWindow(21600000 - 1)?.color, 'orange')
-  assert.equal(responseWindow(3600000)?.text, 'Participants will have 1 hour to respond.')
-  assert.equal(responseWindow(45 * 60000)?.text, 'Participants will only have 45 minutes to respond.')
-  assert.equal(responseWindow(0), undefined)
+test('deadline bounds round up before adding 15 minutes, including across midnight', () => {
+  const start = Date.parse('2026-12-03T08:00Z')
+  for (const [time, earliest] of [['23:40', '00:00'], ['23:45', '00:00'], ['23:46', '00:15']]) {
+    const limits = deadlineLimits(start, Date.parse('2026-12-02T' + time + 'Z'))
+    assert.equal(limits.earliest, Date.parse('2026-12-03T' + earliest + 'Z'))
+    assert.equal(limits.latest, Date.parse('2026-12-03T07:45Z'))
+  }
+  const three = Date.parse('2026-12-03T03:00Z')
+  assert.equal(deadlineLimits(three, three - 45 * 60_000).defaultValue, three - 30 * 60_000)
+  assert.equal(deadlineLimits(three, three - 30 * 60_000).defaultValue, three - 15 * 60_000)
+  assert.equal(deadlineLimits(three, three - 29 * 60_000).defaultValue, undefined)
+  assert.equal(firstMeetingInstant('2026-03-29', 150, input.timeZone), undefined)
+  assert.equal(responseWindow(86400000).color, 'green')
+  assert.equal(responseWindow(86400000 - 1).color, 'yellow')
+  assert.equal(responseWindow(21600000).color, 'yellow')
+  assert.equal(responseWindow(21600000 - 1).color, 'orange')
+})
+
+dbTest('same-day deadline is checked at creation and first start survives a round trip', async () => {
+  const options = { ...input, firstDate: '2026-12-03', lastDate: '2026-12-03', timeZone: 'UTC',
+    firstStartMinute: 180, responseDeadline: Date.parse('2026-12-03T02:45Z') }
+  const createAt = Date.parse('2026-12-03T02:30Z')
+  const code = await createMeeting(options, 'owner', createAt)
+  const entry = await getEntry(code, undefined, createAt)
+  assert.ok(entry.state === 'join')
+  assert.equal(entry.meeting.firstStartMinute, 180)
+  assert.equal(entry.meeting.deadline, options.responseDeadline)
+  await assert.rejects(createMeeting(options, 'owner', createAt + 1), /03:15/)
+  await assert.rejects(createMeeting({ ...options, firstStartMinute: 195 }, 'owner', createAt + 1), /03:00/)
+  for (const deadline of [options.responseDeadline + 1, options.responseDeadline + 900_000]) {
+    await assert.rejects(createMeeting({ ...options, responseDeadline: deadline }, 'owner', createAt), /voting deadline/)
+  }
 })
 
 const windows = { '2026-03-29': [{ start: 540, end: 600 }] }
@@ -211,15 +226,26 @@ dbTest('deadline freezes just the submitted answers and counts explicitly empty 
 test('ranking prefers earlier maximum-duration ties and distinct shorter slots that improve attendance', () => {
   const short = { '2026-03-29': [{ start: 555, end: 585 }] }
   const combined = { '2026-03-29': [...windows['2026-03-29'], ...later['2026-03-29']] }
-  const result = recommend([combined, combined, short], 15, 60)
+  const result = recommend([combined, combined, short], input)
   assert.equal(result.main?.start, 540)
   assert.deepEqual(result.alternatives, [{ day: '2026-03-29', start: 555, end: 585, attendance: 3 }])
-  const onlyShort = recommend([short, short], 15, 60)
+  const onlyShort = recommend([short, short], input)
   assert.equal(onlyShort.main, null)
   assert.equal(onlyShort.alternatives.length, 1)
-  assert.deepEqual(recommend([windows, later], 15, 60), { responses: 2, main: null, alternatives: [] })
+  assert.deepEqual(recommend([windows, later], input), { responses: 2, main: null, alternatives: [] })
 })
 
+
+test('main and shorter recommendations respect the first start only on the first day', () => {
+  const day = input.firstDate
+  const next = '2026-03-30'
+  const schedule = { [day]: [{ start: 0, end: 555 }], [next]: [{ start: 0, end: 60 }] }
+  const extra = { [day]: [{ start: 0, end: 525 }] }
+  const result = recommend([schedule, schedule, extra], { ...input, firstStartMinute: 510 })
+  assert.deepEqual(result.main, { day: next, start: 0, end: 60, attendance: 2 })
+  assert.deepEqual(result.alternatives, [{ day, start: 510, end: 525, attendance: 3 }])
+  assert.equal(recommend([schedule, schedule], { ...input, firstStartMinute: 495 }).main?.start, 495)
+})
 
 dbTest('recovery attaches a second device to the same participant, including at capacity', async () => {
   const { code, recoveryCode } = await createMeetingRegistration({ ...input, creatorParticipantName: 'Alex' }, 'owner', now)
@@ -268,7 +294,7 @@ dbTest('recovery throttling survives new browser tokens and expires after ten mi
 })
 
 dbTest('expired invites deny every operation before and after unattended cleanup', async () => {
-  const past = { ...input, firstDate: '2000-03-26', lastDate: '2000-03-26', creatorParticipantName: 'Alex' }
+  const past = { ...input, firstDate: '2000-03-26', lastDate: '2000-03-26', responseDeadline: Date.parse('2000-03-25T17:00Z'), creatorParticipantName: 'Alex' }
   const createdAt = Date.parse('2000-03-01T12:00Z')
   const { code, recoveryCode } = await createMeetingRegistration(past, 'owner', createdAt)
   assert.ok(recoveryCode)
