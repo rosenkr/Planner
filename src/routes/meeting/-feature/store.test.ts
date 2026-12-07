@@ -112,7 +112,7 @@ dbTest('two concurrent registrations cannot claim the same last spot', async () 
 test('assigns validation errors to the fields that need correcting', () => {
   for (const [field, invalid] of [
     ['firstDate', { firstDate: '2026-02-30' }], ['lastDate', { lastDate: '2026-03-28' }],
-    ['minMinutes', { minMinutes: 0 }], ['maxMinutes', { maxMinutes: 50 }], ['maxMinutes', { minMinutes: 90 }],
+    ['minMinutes', { minMinutes: 0 }], ['maxMinutes', { maxMinutes: 50 }], ['minMinutes', { minMinutes: 90 }],
     ['capacity', { capacity: 1 }], ['capacity', { capacity: 2.5 }], ['name', { name: ' ' }],
     ['creatorParticipantName', { creatorParticipantName: ' ' }], ['timeZone', { timeZone: 'Made/Up' }],
     ['timeZone', { timeZone: '+02:00' }],
@@ -235,6 +235,14 @@ test('ranking prefers earlier maximum-duration ties and distinct shorter slots t
   assert.deepEqual(recommend([windows, later], input), { responses: 2, main: null, alternatives: [] })
 })
 
+test('equal minimum and preferred durations allow only exact-length recommendations', () => {
+  const exact = { ...input, minMinutes: 120, maxMinutes: 120 }
+  const available = { [input.firstDate]: [{ start: 540, end: 660 }] }
+  assert.deepEqual(meetingFieldErrors(exact, now), {})
+  assert.deepEqual(recommend([available, available, windows], exact), {
+    responses: 3, main: { day: input.firstDate, start: 540, end: 660, attendance: 2 }, alternatives: [],
+  })
+})
 
 test('main and shorter recommendations respect the first start only on the first day', () => {
   const day = input.firstDate

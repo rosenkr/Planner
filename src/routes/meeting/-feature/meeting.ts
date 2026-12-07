@@ -66,7 +66,7 @@ export function meetingFieldErrors(input: MeetingInput, now = Date.now()): Meeti
       errors[field] = 'Choose a duration from 15 to 1440 minutes in 15-minute steps.'
   }
   if (!errors.minMinutes && !errors.maxMinutes && input.minMinutes > input.maxMinutes)
-    errors.maxMinutes = 'Maximum duration must be at least the minimum duration.'
+    errors.minMinutes = 'Minimum meeting duration must be no greater than the preferred meeting duration.'
   if (!Number.isSafeInteger(input.capacity) || input.capacity < 2) errors.capacity = 'Choose at least two participants.'
   else if (input.capacity > 2_147_483_647) errors.capacity = 'Choose at most 2,147,483,647 participants.'
 

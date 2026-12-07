@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom'
 import { RecoveryCode } from '../../../recovery/RecoveryCode'
 import { Temporal } from '@js-temporal/polyfill'
 import { useEffect, useId, useRef, useState, type ChangeEvent, type InputHTMLAttributes, type ReactNode, type RefObject } from 'react'
@@ -10,7 +11,7 @@ import { suggestMeetingName } from './meetingNames'
 import './meeting.css'
 
 const initial = {
-  name: '', firstDate: '', lastDate: '', minMinutes: '', maxMinutes: '', capacity: '',
+  name: '', firstDate: '', lastDate: '', preferredMinutes: '60', capacity: '',
 }
 
 const startMinutes = Array.from({ length: DAY / STEP }, (_, index) => index * STEP)
@@ -67,16 +68,17 @@ function NumberStepper({ inputRef, label }: { inputRef: RefObject<HTMLInputEleme
   </div>
 }
 
-function MeetingField({ label, error, value, action, ...inputProps }: InputHTMLAttributes<HTMLInputElement> & {
+function MeetingField({ label, error, value, action, submitAttempted, ...inputProps }: InputHTMLAttributes<HTMLInputElement> & {
   label: string
   error?: string
+  submitAttempted: boolean
   action?: ReactNode
   value: string
 }) {
   const id = useId()
   const inputRef = useRef<HTMLInputElement>(null)
   const [touched, setTouched] = useState(false)
-  const message = (touched || value) && error
+  const message = (submitAttempted || touched || value) && error
   const input = <input {...inputProps} id={id} ref={inputRef} required value={value} onBlur={() => setTouched(true)}
     aria-invalid={Boolean(message)} aria-describedby={message ? id + '-error' : undefined} />
   return (
@@ -96,18 +98,19 @@ function MeetingField({ label, error, value, action, ...inputProps }: InputHTMLA
   )
 }
 
-function MeetingDateField({ label, value, min, max, dateError, onChange }: {
+function MeetingDateField({ label, value, min, max, dateError, submitAttempted, onChange }: {
   label: string
   value: string
   min?: string
   max?: string
+  submitAttempted: boolean
   dateError?: string
   onChange: (value: string) => void
 }) {
   const errorId = useId()
   const textInput = useRef<HTMLInputElement>(null)
   const [showIncomplete, setShowIncomplete] = useState(false)
-  const message = dateError === incompleteDateError && !showIncomplete ? undefined : dateError
+  const message = dateError === incompleteDateError && !showIncomplete && !submitAttempted ? undefined : dateError
   useEffect(() => { textInput.current?.setCustomValidity(dateError ?? '') }, [dateError])
 
   function handleTextChange(event: ChangeEvent<HTMLInputElement>) {
@@ -155,6 +158,9 @@ function MeetingDateField({ label, value, min, max, dateError, onChange }: {
 
 export function CreateMeeting() {
   const [form, setForm] = useState(initial)
+  const [customMinimum, setCustomMinimum] = useState<string>()
+  const minimumBeforeTyping = useRef<string>(undefined)
+  const minimum = customMinimum ?? form.preferredMinutes
   const [includeCreator, setIncludeCreator] = useState(false)
   const [creatorName, setCreatorName] = useState('')
   const [zone, setZone] = useState<string>()
@@ -167,11 +173,18 @@ export function CreateMeeting() {
   const [error, setError] = useState('')
   const [serverErrors, setServerErrors] = useState<MeetingFieldErrors>({})
   const [busy, setBusy] = useState(false)
+  const [submitAttempted, setSubmitAttempted] = useState(false)
   const sending = useRef(false)
   useEffect(() => {
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
     setZone(timeZone || '')
     const tomorrow = Temporal.Now.plainDateISO(timeZone).add({ days: 1 })
+    const openedAt = Date.now()
+    const firstMinute = startMinutes.find(minute => {
+      const start = firstMeetingInstant(tomorrow.toString(), minute, timeZone)
+      return start !== undefined && deadlineLimits(start, openedAt).defaultValue !== undefined
+    })
+    setFirstStartMinute(firstMinute ?? 0)
     setForm(current => current.firstDate || current.lastDate ? current : {
       ...current, firstDate: tomorrow.toString(), lastDate: tomorrow.add({ days: 1 }).toString(),
     })
@@ -187,8 +200,9 @@ export function CreateMeeting() {
   const needsConfirmation = limits?.defaultValue !== undefined && chosenDeadline !== undefined && chosenDeadline < limits.earliest
   const deadline = needsConfirmation ? limits.earliest : chosenDeadline ?? limits?.defaultValue
   const input: MeetingInput = {
-    ...form, timeZone: zone ?? '', minMinutes: Number(form.minMinutes),
-    maxMinutes: Number(form.maxMinutes), capacity: Number(form.capacity),
+    name: form.name, firstDate: form.firstDate, lastDate: form.lastDate,
+    timeZone: zone ?? '', minMinutes: Number(minimum),
+    maxMinutes: Number(form.preferredMinutes), capacity: Number(form.capacity),
     ...(includeCreator && { creatorParticipantName: creatorName }),
     firstStartMinute, responseDeadline: deadline ?? 0,
   }
@@ -207,6 +221,19 @@ export function CreateMeeting() {
     setForm(current => ({ ...current, [field]: value }))
   }
 
+  function updatePreferred(event: ChangeEvent<HTMLInputElement>) {
+    const { value, validity } = event.currentTarget
+    // Keep an explicit minimum across partial entries such as the "15" in "150".
+    const continuingNumber = (event.nativeEvent as InputEvent).inputType === 'insertText' &&
+      value.startsWith(form.preferredMinutes)
+    if (!continuingNumber) minimumBeforeTyping.current = customMinimum
+    const previousMinimum = minimumBeforeTyping.current ?? customMinimum
+    if (previousMinimum !== undefined) {
+      setCustomMinimum(validity.valid && Number(previousMinimum) > Number(value) ? value : previousMinimum)
+    }
+    update('preferredMinutes', value)
+  }
+
   function updateFirstDate(value: string) {
     setChosenDeadline(undefined)
     const validStart = !meetingDateError(value, new Date().getFullYear()) && (!earliest || value >= earliest)
@@ -218,9 +245,14 @@ export function CreateMeeting() {
   return (
     <section className="meeting-page">
       <h1>Plan a meeting with your team</h1>
-      <form className="meeting-form" onChange={clearFormResult} onSubmit={async event => {
+      <form className="meeting-form" noValidate onChange={clearFormResult} onSubmit={async event => {
         event.preventDefault()
-        if (code || !ready || sending.current) return
+        if (code || sending.current) return
+        if (!ready) {
+          flushSync(() => setSubmitAttempted(true))
+          event.currentTarget.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
+          return
+        }
         sending.current = true
         setBusy(true)
         setError('')
@@ -243,14 +275,14 @@ export function CreateMeeting() {
         finally { sending.current = false; setBusy(false) }
       }}>
         <fieldset disabled={busy}>
-          <MeetingField label="Meeting name" error={errors.name} value={form.name} onChange={e => update('name', e.target.value)}
+          <MeetingField submitAttempted={submitAttempted} label="Meeting name" error={errors.name} value={form.name} onChange={e => update('name', e.target.value)}
             action={<button type="button" aria-label="Random meeting name" onClick={() => {
               update('name', suggestMeetingName(form.name))
               clearFormResult()
             }}>Random</button>} />
           <div className="meeting-pair">
-            <MeetingDateField label="No earlier than" min={earliest} dateError={errors.firstDate} value={form.firstDate} onChange={updateFirstDate} />
-            <MeetingDateField label="No later than" min={errors.firstDate ? earliest : form.firstDate} dateError={errors.lastDate} value={form.lastDate} onChange={value => update('lastDate', value)} />
+            <MeetingDateField submitAttempted={submitAttempted} label="No earlier than" min={earliest} dateError={errors.firstDate} value={form.firstDate} onChange={updateFirstDate} />
+            <MeetingDateField submitAttempted={submitAttempted} label="No later than" min={errors.firstDate ? earliest : form.firstDate} dateError={errors.lastDate} value={form.lastDate} onChange={value => update('lastDate', value)} />
           </div>
           <div>
             <p className="meeting-note">Meeting time zone · {zone ?? 'Detecting…'}</p>
@@ -258,7 +290,7 @@ export function CreateMeeting() {
           </div>
           <div>
             <label>First possible meeting time
-              <select value={firstStartMinute} aria-describedby={errors.firstStartMinute ? 'first-start-error' : undefined}
+              <select value={firstStartMinute} aria-invalid={Boolean(errors.firstStartMinute)} aria-describedby={errors.firstStartMinute ? 'first-start-error' : undefined}
                 onChange={event => { setFirstStartMinute(Number(event.target.value)); setChosenDeadline(undefined) }}>
                 {startMinutes.map(minute => <option key={minute} value={minute}>{formatTime(minute)}</option>)}
               </select>
@@ -277,24 +309,25 @@ export function CreateMeeting() {
               {needsConfirmation && <p className="meeting-error" role="status">Your previous deadline is too early. Confirm the new deadline to generate the link.</p>}
             </div>}
           <div className="meeting-pair">
-            <MeetingField label="At least (min)" type="number" min={15} max={1440} step={15} placeholder="30"
-              error={errors.minMinutes} value={form.minMinutes} onChange={e => update('minMinutes', e.target.value)} />
-            <MeetingField label="At most (min)" type="number" min={Math.max(15, input.minMinutes)} max={1440} step={15} placeholder="60"
-              error={errors.maxMinutes} value={form.maxMinutes} onChange={e => update('maxMinutes', e.target.value)} />
+            <MeetingField submitAttempted={submitAttempted} label="Preferred meeting duration (minutes)" type="number" min={STEP} max={DAY} step={STEP}
+              error={errors.maxMinutes} value={form.preferredMinutes} onFocus={() => { minimumBeforeTyping.current = customMinimum }}
+              onChange={updatePreferred} />
+            <MeetingField submitAttempted={submitAttempted} label="Minimum meeting duration (minutes)" type="number" min={STEP} max={errors.maxMinutes ? DAY : input.maxMinutes}
+              step={STEP} error={errors.minMinutes} value={minimum} onChange={e => setCustomMinimum(e.target.value)} />
           </div>
           <div className="meeting-participants">
-            <MeetingField label="Total participants" type="number" min={2} step={1} error={errors.capacity}
+            <MeetingField submitAttempted={submitAttempted} label="Total participants" type="number" min={2} step={1} error={errors.capacity}
               value={form.capacity} onChange={e => update('capacity', e.target.value)} />
             <label className="meeting-checkbox">
               <input type="checkbox" checked={includeCreator} onChange={e => setIncludeCreator(e.target.checked)} />
               Include me as a participant
             </label>
-            {includeCreator && <MeetingField label="Your name" autoComplete="given-name" error={errors.creatorParticipantName}
+            {includeCreator && <MeetingField submitAttempted={submitAttempted} label="Your name" autoComplete="given-name" error={errors.creatorParticipantName}
               value={creatorName} onChange={e => setCreatorName(e.target.value)} />}
           </div>
         </fieldset>
         <div className="meeting-link-row">
-          <button className="meeting-action" disabled={!ready || busy || Boolean(code)}>{busy ? 'Generating…' : needsConfirmation ? 'Confirm deadline and generate link' : 'Generate link'}</button>
+          <button className="meeting-action" data-incomplete={!ready} disabled={busy || Boolean(code)}>{busy ? 'Generating…' : needsConfirmation ? 'Confirm deadline and generate link' : 'Generate link'}</button>
           {code && <ShareLink code={code} />}
         </div>
         {code && <p role="status">{includeCreator ? 'You’re registered. Share this link so others can join.' : 'Share this link so participants can join.'}</p>}
