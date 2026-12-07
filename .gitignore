@@ -13,5 +13,6 @@ dist-ssr
 .vinxi
 __unconfig*
 todos.json
-/future-tickets
+/MVP-tickets
+/V2-tickets
 /AGENTS.md

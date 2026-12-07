@@ -74,6 +74,7 @@
 .meeting-share { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-top: 1rem; }
 .meeting-share a { color: var(--color-accent); text-decoration: underline; overflow-wrap: anywhere; }
 .meeting-share button { padding: .4rem .7rem; border: 1px solid var(--color-border); border-radius: .4rem; cursor: pointer; }
+.meeting-share .meeting-copy-link { display: inline-grid; place-items: center; width: 2.75rem; height: 2.75rem; padding: 0; }
 .meeting-share span { font-size: .85rem; }
 .meeting-link-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: .75rem; margin-top: 1.25rem; }
 .meeting-link-row > .meeting-action, .meeting-link-row > .meeting-share { margin-top: 0; }
